@@ -81,19 +81,16 @@ function BoolParamField(props: PageParamFieldProps) {
 	);
 }
 
-function I8ParamField(props: PageParamFieldProps) {
-	const unit = "I8" in props.catalogParam.type ? props.catalogParam.type.I8.unit : null;
-	return content(
-		props.catalogParam,
-		<Typography>
-			<ParamDisplay value={valueOrLoading(props.value)} />
-			{unit ? ` ${unit}` : ""}
-		</Typography>,
-	);
+function integerUnit(catalogParam: CatalogParam) {
+	const t = catalogParam.type;
+	if ("I8" in t) return t.I8.unit;
+	if ("I16" in t) return t.I16.unit;
+	if ("U16" in t) return t.U16.unit;
+	return null;
 }
 
-function I16ParamField(props: PageParamFieldProps) {
-	const unit = "I16" in props.catalogParam.type ? props.catalogParam.type.I16.unit : null;
+function IntegerParamField(props: PageParamFieldProps) {
+	const unit = integerUnit(props.catalogParam);
 	return content(
 		props.catalogParam,
 		<Typography>
@@ -144,11 +141,8 @@ export function PageParamField(props: PageParamFieldProps) {
 	if ("Bool" in p.type) {
 		return <BoolParamField {...props} />;
 	}
-	if ("I8" in p.type) {
-		return <I8ParamField {...props} />;
-	}
-	if ("I16" in p.type) {
-		return <I16ParamField {...props} />;
+	if ("I8" in p.type || "I16" in p.type || "U16" in p.type) {
+		return <IntegerParamField {...props} />;
 	}
 	if ("Dec" in p.type) {
 		return <DecParamField {...props} />;

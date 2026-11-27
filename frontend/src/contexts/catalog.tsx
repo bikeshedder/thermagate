@@ -45,6 +45,9 @@ export type CatalogParam = {
 				I16: NumberType;
 		  }
 		| {
+				U16: NumberType;
+		  }
+		| {
 				Dec: {
 					default: string | null;
 					unit: Unit | null;

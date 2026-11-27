@@ -139,7 +139,7 @@ function PagesMenu(props: { setShowDrawer: (showDrawer: boolean) => void }) {
 								sx={{ pl: `${0.8 + depth * 1.3}rem` }}
 								onClick={() => props.setShowDrawer(false)}
 							>
-								<ListItemIcon sx={{ "min-width": "2rem" }}>
+								<ListItemIcon sx={{ minWidth: "2rem" }}>
 									<Settings fontSize="small" />
 								</ListItemIcon>
 								<ListItemText primary={pageTitle(page.path)} secondary={page.path} />
