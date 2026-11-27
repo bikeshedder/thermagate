@@ -373,7 +373,7 @@ Mix: outsidetemp Sensor"
 0xc2a9,energy_hp_heating_08_low,4.9.63,"Statistics :: Month :: Energy HP, heating",7.10,HG1,,,Energy HP heating 08 [Low],Energie WP Heizung 08 [Low],i16,kWh,,,,,TRUE,FALSE,
 0xc2aa,energy_hp_heating_08_high,4.9.64,"Statistics :: Month :: Energy HP, heating",7.10,HG1,,,Energy HP heating 08 [High],Energie WP Heizung 08 [High],i16,kWh,,,,,TRUE,FALSE,
 0xc2ab,energy_hp_heating_09_low,4.9.65,"Statistics :: Month :: Energy HP, heating",7.10,HG1,,,Energy HP heating 09 [Low],Energie WP Heizung 09 [Low],i16,kWh,,,,,TRUE,FALSE,
-0xc2ac,energy_hp_heating_19_high,4.9.66,"Statistics :: Month :: Energy HP, heating",7.10,HG1,,,Energy HP heating 09 [High],Energie WP Heizung 09 [High],i16,kWh,,,,,TRUE,FALSE,
+0xc2ac,energy_hp_heating_09_high,4.9.66,"Statistics :: Month :: Energy HP, heating",7.10,HG1,,,Energy HP heating 09 [High],Energie WP Heizung 09 [High],i16,kWh,,,,,TRUE,FALSE,
 0xc2ad,energy_hp_heating_10_low,4.9.67,"Statistics :: Month :: Energy HP, heating",7.10,HG1,,,Energy HP heating 10 [Low],Energie WP Heizung 10 [Low],i16,kWh,,,,,TRUE,FALSE,
 0xc2ae,energy_hp_heating_10_high,4.9.68,"Statistics :: Month :: Energy HP, heating",7.10,HG1,,,Energy HP heating 10 [High],Energie WP Heizung 10 [High],i16,kWh,,,,,TRUE,FALSE,
 0xc2af,energy_hp_heating_11_low,4.9.69,"Statistics :: Month :: Energy HP, heating",7.10,HG1,,,Energy HP heating 11 [Low],Energie WP Heizung 11 [Low],i16,kWh,,,,,TRUE,FALSE,
