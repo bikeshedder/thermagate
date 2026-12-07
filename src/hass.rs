@@ -6,6 +6,7 @@ use nrg_hass::models::{
 use crate::{
     can::device::Device as CanDevice,
     catalog::param::{Param, ParamType},
+    config::Language,
     model::unit::Unit,
 };
 
@@ -14,6 +15,7 @@ pub fn make_hass_sensor(
     param: &Param,
     device_id: &str,
     topic_prefix: &str,
+    language: Language,
 ) -> Sensor {
     let mut b = Sensor::builder();
     b.unique_id(format!(
@@ -28,7 +30,7 @@ pub fn make_hass_sensor(
         device.name().to_lowercase(),
         param.name.to_lowercase()
     ));
-    b.name(format!("Thermagate {} {}", device.name(), param.label.de));
+    b.name(format!("Thermagate {} {}", device.name(), param.label.get(language)));
     b.state_topic(format!("{}/{}/{}", topic_prefix, device.name(), param.name));
     if let Some(unit) = param.unit() {
         match unit {
@@ -58,7 +60,7 @@ pub fn make_hass_sensor(
     b.build().unwrap()
 }
 
-pub fn make_hass_select(device: CanDevice, param: &Param) -> Option<Select> {
+pub fn make_hass_select(device: CanDevice, param: &Param, language: Language) -> Option<Select> {
     let options: Vec<String> = match &param.r#type {
         ParamType::Enum8(p) => p.variants.iter().map(|v| (*v.code).clone()).collect(),
         ParamType::Enum16(p) => p.variants.iter().map(|v| (*v.code).clone()).collect(),
@@ -77,14 +79,14 @@ pub fn make_hass_select(device: CanDevice, param: &Param) -> Option<Select> {
         device.name().to_lowercase(),
         param.name.to_lowercase()
     ));
-    b.name(format!("Altherma {} {}", device.name(), param.label.de));
+    b.name(format!("Altherma {} {}", device.name(), param.label.get(language)));
     b.options(options);
     b.state_topic(format!("altherma/{}/{}", device.name(), param.name));
     b.command_topic(format!("altherma/{}/{}/set", device.name(), param.name));
     Some(b.build().unwrap())
 }
 
-pub fn make_hass_switch(device: CanDevice, param: &Param) -> Switch {
+pub fn make_hass_switch(device: CanDevice, param: &Param, language: Language) -> Switch {
     let mut b = Switch::builder();
     b.unique_id(format!(
         "{}.{}.{:04x}",
@@ -98,7 +100,7 @@ pub fn make_hass_switch(device: CanDevice, param: &Param) -> Switch {
         device.name().to_lowercase(),
         param.name.to_lowercase()
     ));
-    b.name(format!("Altherma {} {}", device.name(), param.label.de));
+    b.name(format!("Altherma {} {}", device.name(), param.label.get(language)));
     b.state_topic(format!("altherma/{}/{}", device.name(), param.name));
     b.command_topic(format!("altherma/{}/{}/set", device.name(), param.name));
     b.build().unwrap()

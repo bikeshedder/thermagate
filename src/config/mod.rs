@@ -68,7 +68,7 @@ impl From<LogLevel> for tracing::level_filters::LevelFilter {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     DE,

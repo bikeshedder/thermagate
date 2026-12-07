@@ -24,7 +24,7 @@ use crate::{
         message::MessageType,
     },
     catalog::Catalog,
-    config::{Config, ConfigError, QueryConfig},
+    config::{Config, ConfigError, Language, QueryConfig},
     hass::make_hass_sensor,
     model::{unit::Unit, value::Value},
     utils::warn_if_err,
@@ -86,6 +86,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
             catalog_param,
             &config.hass.object_id,
             &config.mqtt.topic_prefix,
+            config.language,
         );
         loop {
             info!("Announcing {}/{}", param.device.to_string(), param.param);
@@ -104,6 +105,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         mqtt,
         config.hass.clone(),
         config.mqtt.clone(),
+        config.language,
         catalog.clone(),
     ));
     tokio::spawn(query_params(
@@ -155,6 +157,7 @@ async fn recv_params(
     mqtt: AsyncClient,
     hass_cfg: HomeAssistantConfig,
     mqtt_cfg: MqttConfig,
+    language: Language,
     catalog: Arc<Catalog>,
 ) {
     while let Ok(message) = rx.recv().await {
@@ -199,6 +202,7 @@ async fn recv_params(
                         param,
                         &hass_cfg.object_id,
                         &mqtt_cfg.topic_prefix,
+                        language,
                     );
                     warn_if_err(
                         announce(&mqtt, &hass_cfg, &hass_cfg.object_id, &sensor).await,
@@ -219,6 +223,7 @@ async fn recv_params(
                     param,
                     &hass_cfg.object_id,
                     &mqtt_cfg.topic_prefix,
+                    language,
                 );
                 warn_if_err(
                     publish_state(&mqtt, &sensor, mqtt_value).await,
