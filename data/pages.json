@@ -61,17 +61,6 @@
         ]
     },
     {
-        "path": "time-program/vacation",
-        "params": [
-            "hc1.vacation_begin_day",
-            "hc1.vacation_begin_month",
-            "hc1.vacation_begin_year",
-            "hc1.vacation_end_day",
-            "hc1.vacation_end_month",
-            "hc1.vacation_end_year"
-        ]
-    },
-    {
         "path": "time-program/holiday",
         "params": [
             "hc1.holiday_begin_day",
@@ -80,6 +69,17 @@
             "hc1.holiday_end_day",
             "hc1.holiday_end_month",
             "hc1.holiday_end_year"
+        ]
+    },
+    {
+        "path": "time-program/public-holiday",
+        "params": [
+            "hc1.public_holiday_begin_day",
+            "hc1.public_holiday_begin_month",
+            "hc1.public_holiday_begin_year",
+            "hc1.public_holiday_end_day",
+            "hc1.public_holiday_end_month",
+            "hc1.public_holiday_end_year"
         ]
     },
     {
@@ -189,28 +189,31 @@
     {
         "path": "time-program/circulation",
         "params": [
-            "hc1.circulation_mon_1",
-            "hc1.circulation_mon_2",
-            "hc1.circulation_mon_3",
-            "hc1.circulation_tue_1",
-            "hc1.circulation_tue_2",
-            "hc1.circulation_tue_3",
-            "hc1.circulation_wed_1",
-            "hc1.circulation_wed_2",
-            "hc1.circulation_wed_3",
-            "hc1.circulation_thu_1",
-            "hc1.circulation_thu_2",
-            "hc1.circulation_thu_3",
-            "hc1.circulation_fri_1",
-            "hc1.circulation_fri_2",
-            "hc1.circulation_fri_3",
-            "hc1.circulation_sat_1",
-            "hc1.circulation_sat_2",
-            "hc1.circulation_sat_3",
-            "hc1.circulation_sun_1",
-            "hc1.circulation_sun_2",
-            "hc1.circulation_sun_3"
+            "hg1.circulation_mon_1",
+            "hg1.circulation_mon_2",
+            "hg1.circulation_mon_3",
+            "hg1.circulation_tue_1",
+            "hg1.circulation_tue_2",
+            "hg1.circulation_tue_3",
+            "hg1.circulation_wed_1",
+            "hg1.circulation_wed_2",
+            "hg1.circulation_wed_3",
+            "hg1.circulation_thu_1",
+            "hg1.circulation_thu_2",
+            "hg1.circulation_thu_3",
+            "hg1.circulation_fri_1",
+            "hg1.circulation_fri_2",
+            "hg1.circulation_fri_3",
+            "hg1.circulation_sat_1",
+            "hg1.circulation_sat_2",
+            "hg1.circulation_sat_3",
+            "hg1.circulation_sun_1",
+            "hg1.circulation_sun_2",
+            "hg1.circulation_sun_3"
         ]
+    },
+    {
+        "path": "settings"
     },
     {
         "path": "settings/display",
@@ -293,7 +296,7 @@
             "hc1.weather_compensated",
             "hc1.frost_protection_temp",
             "hc1.building_insulation",
-            "hc1.switch_temp_hc"
+            "hg1.switch_temp_hc"
         ]
     },
     {
@@ -307,8 +310,8 @@
             "hc1.feed_temp_reducing_mode",
             "hc1.max_feed_temp",
             "hc1.min_feed_temp",
-            "hc1.room_sensor_adaptation",
-            "hc1.heating_curve_adaption",
+            "hc1.room_influence",
+            "hc1.heating_curve_adaptation",
             "hg1.interlink_temp_increase",
             "hc1.comfort_heating"
         ]
@@ -349,6 +352,9 @@
         ]
     },
     {
+        "path": "information"
+    },
+    {
         "path": "information/current",
         "params": [
             "hg1.v",
@@ -376,12 +382,11 @@
         "params": [
             "hg1.feed_temperature_current",
             "hg1.feed_temperature_target",
-            "hg1.average_outside_temp",
+            "hc1.average_outside_temp",
             "hg1.hot_water_temp_current",
             "hg1.hot_water_temp_target",
             "hg1.return_flow_temp",
-            "hcm1.feed_temp_hc_current",
-            "hg1.feed_temp_hc_target",
+            "hc1.feed_temp_hc_target",
             "hg1.feed_temp_phx",
             "hg1.feed_temp_buh",
             "hg1.outdoor_temp_opt",
@@ -391,7 +396,13 @@
         ]
     },
     {
-        "path": "statistics/month/electrial-energy-total",
+        "path": "statistics"
+    },
+    {
+        "path": "statistics/month"
+    },
+    {
+        "path": "statistics/month/electrical-energy-total",
         "params": [
             "hg1.energy_electrical_01_low",
             "hg1.energy_electrical_01_high",
@@ -478,7 +489,7 @@
         ]
     },
     {
-        "path": "statistics/month/energy-hp-heating",
+        "path": "statistics/month/energy-hot-water",
         "params": [
             "hg1.energy_hot_water_01_low",
             "hg1.energy_hot_water_01_high",
@@ -547,6 +558,199 @@
             "hg1.energy_ext_heating",
             "hg1.runtime_compressor",
             "hg1.runtime_pump"
+        ]
+    },
+    {
+        "path": "terminal"
+    },
+    {
+        "path": "terminal/mixer-2",
+        "params": [
+            "hc2.operating_mode",
+            "hcm2.feed_temp_hc_current"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/user"
+    },
+    {
+        "path": "terminal/mixer-2/user/room",
+        "params": [
+            "hc2.room_temp_target_1",
+            "hc2.room_temp_target_2",
+            "hc2.room_temp_target_3"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/user/reduce",
+        "params": [
+            "hc2.reduce_room_temp"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/user/absent",
+        "params": [
+            "hc2.room_temp_absent"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/time-program"
+    },
+    {
+        "path": "terminal/mixer-2/time-program/party",
+        "params": [
+            "hc2.party"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/time-program/absent",
+        "params": [
+            "hc2.absent"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/time-program/holiday",
+        "params": [
+            "hc2.holiday_begin_day",
+            "hc2.holiday_begin_month",
+            "hc2.holiday_begin_year",
+            "hc2.holiday_end_day",
+            "hc2.holiday_end_month",
+            "hc2.holiday_end_year"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/time-program/public-holiday",
+        "params": [
+            "hc2.public_holiday_begin_day",
+            "hc2.public_holiday_begin_month",
+            "hc2.public_holiday_begin_year",
+            "hc2.public_holiday_end_day",
+            "hc2.public_holiday_end_month",
+            "hc2.public_holiday_end_year"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/time-program/heating-circuit-auto-1",
+        "params": [
+            "hc2.hc_auto_1_mon_1",
+            "hc2.hc_auto_1_mon_2",
+            "hc2.hc_auto_1_mon_3",
+            "hc2.hc_auto_1_tue_1",
+            "hc2.hc_auto_1_tue_2",
+            "hc2.hc_auto_1_tue_3",
+            "hc2.hc_auto_1_wed_1",
+            "hc2.hc_auto_1_wed_2",
+            "hc2.hc_auto_1_wed_3",
+            "hc2.hc_auto_1_thu_1",
+            "hc2.hc_auto_1_thu_2",
+            "hc2.hc_auto_1_thu_3",
+            "hc2.hc_auto_1_fri_1",
+            "hc2.hc_auto_1_fri_2",
+            "hc2.hc_auto_1_fri_3",
+            "hc2.hc_auto_1_sat_1",
+            "hc2.hc_auto_1_sat_2",
+            "hc2.hc_auto_1_sat_3",
+            "hc2.hc_auto_1_sun_1",
+            "hc2.hc_auto_1_sun_2",
+            "hc2.hc_auto_1_sun_3"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/time-program/heating-circuit-auto-2",
+        "params": [
+            "hc2.hc_auto_2_mon_1",
+            "hc2.hc_auto_2_mon_2",
+            "hc2.hc_auto_2_mon_3",
+            "hc2.hc_auto_2_tue_1",
+            "hc2.hc_auto_2_tue_2",
+            "hc2.hc_auto_2_tue_3",
+            "hc2.hc_auto_2_wed_1",
+            "hc2.hc_auto_2_wed_2",
+            "hc2.hc_auto_2_wed_3",
+            "hc2.hc_auto_2_thu_1",
+            "hc2.hc_auto_2_thu_2",
+            "hc2.hc_auto_2_thu_3",
+            "hc2.hc_auto_2_fri_1",
+            "hc2.hc_auto_2_fri_2",
+            "hc2.hc_auto_2_fri_3",
+            "hc2.hc_auto_2_sat_1",
+            "hc2.hc_auto_2_sat_2",
+            "hc2.hc_auto_2_sat_3",
+            "hc2.hc_auto_2_sun_1",
+            "hc2.hc_auto_2_sun_2",
+            "hc2.hc_auto_2_sun_3"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/system",
+        "params": [
+            "hcm2.min_mixer_valve_pump",
+            "hcm2.max_mixer_valve_pump"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/sensors",
+        "params": [
+            "hc2.outside_temp_correction"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/hc-config",
+        "params": [
+            "hc2.weather_compensated",
+            "hc2.frost_protection_temp",
+            "hc2.building_insulation"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/heating",
+        "params": [
+            "hc2.heat_limit_heating_mode",
+            "hc2.heat_limit_reducing_mode",
+            "hc2.heating_curve",
+            "hc2.feed_temp_heating_mode",
+            "hc2.feed_temp_reducing_mode",
+            "hc2.max_feed_temp",
+            "hc2.min_feed_temp",
+            "hc2.room_influence",
+            "hc2.heating_curve_adaptation",
+            "hc2.slope_offset"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/cooling",
+        "params": [
+            "hc2.target_flow_cooling_start",
+            "hc2.target_flow_cooling_max",
+            "hc2.start_cooling_outside_temp",
+            "hc2.max_cooling_outside_temp",
+            "hc2.feed_temp_lower_limit",
+            "hc2.feed_temp_cooling_mode",
+            "hc2.cooling_setpoint_correction"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/special",
+        "params": [
+            "hc2.screed"
+        ]
+    },
+    {
+        "path": "terminal/mixer-2/information"
+    },
+    {
+        "path": "terminal/mixer-2/information/values",
+        "params": [
+            "hc2.average_outside_temp",
+            "hcm2.feed_temp_hc_current",
+            "hc2.feed_temp_hc_target",
+            "hcm2.mixer_pump_status",
+            "hc2.mixer_pump_pwm",
+            "hcm2.mixer_info_1",
+            "hcm2.mixer_info_2",
+            "hcm2.mixer_info_3",
+            "hcm2.mixer_info_4"
         ]
     }
 ]
