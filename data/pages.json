@@ -547,6 +547,60 @@
         ]
     },
     {
+        "path": "statistics/month/cop",
+        "view": "cop",
+        "params": [
+            "hg1.energy_hp_total_01_low",
+            "hg1.energy_hp_total_01_high",
+            "hg1.energy_hp_total_02_low",
+            "hg1.energy_hp_total_02_high",
+            "hg1.energy_hp_total_03_low",
+            "hg1.energy_hp_total_03_high",
+            "hg1.energy_hp_total_04_low",
+            "hg1.energy_hp_total_04_high",
+            "hg1.energy_hp_total_05_low",
+            "hg1.energy_hp_total_05_high",
+            "hg1.energy_hp_total_06_low",
+            "hg1.energy_hp_total_06_high",
+            "hg1.energy_hp_total_07_low",
+            "hg1.energy_hp_total_07_high",
+            "hg1.energy_hp_total_08_low",
+            "hg1.energy_hp_total_08_high",
+            "hg1.energy_hp_total_09_low",
+            "hg1.energy_hp_total_09_high",
+            "hg1.energy_hp_total_10_low",
+            "hg1.energy_hp_total_10_high",
+            "hg1.energy_hp_total_11_low",
+            "hg1.energy_hp_total_11_high",
+            "hg1.energy_hp_total_12_low",
+            "hg1.energy_hp_total_12_high",
+            "hg1.energy_electrical_01_low",
+            "hg1.energy_electrical_01_high",
+            "hg1.energy_electrical_02_low",
+            "hg1.energy_electrical_02_high",
+            "hg1.energy_electrical_03_low",
+            "hg1.energy_electrical_03_high",
+            "hg1.energy_electrical_04_low",
+            "hg1.energy_electrical_04_high",
+            "hg1.energy_electrical_05_low",
+            "hg1.energy_electrical_05_high",
+            "hg1.energy_electrical_06_low",
+            "hg1.energy_electrical_06_high",
+            "hg1.energy_electrical_07_low",
+            "hg1.energy_electrical_07_high",
+            "hg1.energy_electrical_08_low",
+            "hg1.energy_electrical_08_high",
+            "hg1.energy_electrical_09_low",
+            "hg1.energy_electrical_09_high",
+            "hg1.energy_electrical_10_low",
+            "hg1.energy_electrical_10_high",
+            "hg1.energy_electrical_11_low",
+            "hg1.energy_electrical_11_high",
+            "hg1.energy_electrical_12_low",
+            "hg1.energy_electrical_12_high"
+        ]
+    },
+    {
         "path": "statistics/total",
         "params": [
             "hg1.energy_hp_cooling",
@@ -561,20 +615,17 @@
         ]
     },
     {
-        "path": "terminal"
-    },
-    {
-        "path": "terminal/mixer-2",
+        "path": "mixer-2",
         "params": [
             "hc2.operating_mode",
             "hcm2.feed_temp_hc_current"
         ]
     },
     {
-        "path": "terminal/mixer-2/user"
+        "path": "mixer-2/user"
     },
     {
-        "path": "terminal/mixer-2/user/room",
+        "path": "mixer-2/user/room",
         "params": [
             "hc2.room_temp_target_1",
             "hc2.room_temp_target_2",
@@ -582,34 +633,34 @@
         ]
     },
     {
-        "path": "terminal/mixer-2/user/reduce",
+        "path": "mixer-2/user/reduce",
         "params": [
             "hc2.reduce_room_temp"
         ]
     },
     {
-        "path": "terminal/mixer-2/user/absent",
+        "path": "mixer-2/user/absent",
         "params": [
             "hc2.room_temp_absent"
         ]
     },
     {
-        "path": "terminal/mixer-2/time-program"
+        "path": "mixer-2/time-program"
     },
     {
-        "path": "terminal/mixer-2/time-program/party",
+        "path": "mixer-2/time-program/party",
         "params": [
             "hc2.party"
         ]
     },
     {
-        "path": "terminal/mixer-2/time-program/absent",
+        "path": "mixer-2/time-program/absent",
         "params": [
             "hc2.absent"
         ]
     },
     {
-        "path": "terminal/mixer-2/time-program/holiday",
+        "path": "mixer-2/time-program/holiday",
         "params": [
             "hc2.holiday_begin_day",
             "hc2.holiday_begin_month",
@@ -620,7 +671,7 @@
         ]
     },
     {
-        "path": "terminal/mixer-2/time-program/public-holiday",
+        "path": "mixer-2/time-program/public-holiday",
         "params": [
             "hc2.public_holiday_begin_day",
             "hc2.public_holiday_begin_month",
@@ -631,7 +682,7 @@
         ]
     },
     {
-        "path": "terminal/mixer-2/time-program/heating-circuit-auto-1",
+        "path": "mixer-2/time-program/heating-circuit-auto-1",
         "params": [
             "hc2.hc_auto_1_mon_1",
             "hc2.hc_auto_1_mon_2",
@@ -657,7 +708,7 @@
         ]
     },
     {
-        "path": "terminal/mixer-2/time-program/heating-circuit-auto-2",
+        "path": "mixer-2/time-program/heating-circuit-auto-2",
         "params": [
             "hc2.hc_auto_2_mon_1",
             "hc2.hc_auto_2_mon_2",
@@ -683,20 +734,20 @@
         ]
     },
     {
-        "path": "terminal/mixer-2/system",
+        "path": "mixer-2/system",
         "params": [
             "hcm2.min_mixer_valve_pump",
             "hcm2.max_mixer_valve_pump"
         ]
     },
     {
-        "path": "terminal/mixer-2/sensors",
+        "path": "mixer-2/sensors",
         "params": [
             "hc2.outside_temp_correction"
         ]
     },
     {
-        "path": "terminal/mixer-2/hc-config",
+        "path": "mixer-2/hc-config",
         "params": [
             "hc2.weather_compensated",
             "hc2.frost_protection_temp",
@@ -704,7 +755,7 @@
         ]
     },
     {
-        "path": "terminal/mixer-2/heating",
+        "path": "mixer-2/heating",
         "params": [
             "hc2.heat_limit_heating_mode",
             "hc2.heat_limit_reducing_mode",
@@ -719,7 +770,7 @@
         ]
     },
     {
-        "path": "terminal/mixer-2/cooling",
+        "path": "mixer-2/cooling",
         "params": [
             "hc2.target_flow_cooling_start",
             "hc2.target_flow_cooling_max",
@@ -731,16 +782,16 @@
         ]
     },
     {
-        "path": "terminal/mixer-2/special",
+        "path": "mixer-2/special",
         "params": [
             "hc2.screed"
         ]
     },
     {
-        "path": "terminal/mixer-2/information"
+        "path": "mixer-2/information"
     },
     {
-        "path": "terminal/mixer-2/information/values",
+        "path": "mixer-2/information/values",
         "params": [
             "hc2.average_outside_temp",
             "hcm2.feed_temp_hc_current",

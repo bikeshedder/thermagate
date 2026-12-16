@@ -1,12 +1,12 @@
 import { defineConfig } from "vite";
-import suidPlugin from "@suid/vite-plugin";
-import solidPlugin from "vite-plugin-solid";
+import solid from "@solidjs/vite-plugin";
+import { kiesel } from "@kiesel-ui/kiesel/vite";
 
 export default defineConfig({
   server: {
     host: "0.0.0.0",
   },
-  plugins: [suidPlugin(), solidPlugin()],
+  plugins: [solid(), kiesel()],
   build: {
     target: "esnext",
   },

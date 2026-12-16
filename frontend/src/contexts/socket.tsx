@@ -1,16 +1,27 @@
-import type { Socket } from "socket.io-client";
-import { type ParentProps, createContext, useContext } from "solid-js";
+import { io, type Socket } from "socket.io-client";
+import type { JSX } from "@solidjs/web";
+import { type Accessor, createContext, createSignal, onCleanup, useContext } from "solid-js";
+import { CONFIG } from "../config";
 
-export const SocketContext = createContext<Socket>();
+export type Connection = {
+  socket: Socket;
+  /** The socket is connected to the gateway */
+  connected: Accessor<boolean>;
+};
 
-export function SocketIoProvider(props: ParentProps & { socket: Socket }) {
-	return (
-		<SocketContext.Provider value={props.socket}>
-			{props.children}
-		</SocketContext.Provider>
-	);
+const SocketContext = createContext<Connection>();
+
+export function SocketProvider(props: { children: JSX.Element }) {
+  const socket = io(CONFIG.WEBSOCKET_URL);
+  const [connected, setConnected] = createSignal(socket.connected);
+  socket.on("connect", () => setConnected(true));
+  socket.on("disconnect", () => setConnected(false));
+  onCleanup(() => socket.close());
+  return <SocketContext value={{ socket, connected }}>{props.children}</SocketContext>;
 }
 
-export function useSocket(): Socket {
-	return useContext(SocketContext);
+export function useSocket(): Connection {
+  const connection = useContext(SocketContext);
+  if (!connection) throw new Error("useSocket() outside of a SocketProvider");
+  return connection;
 }

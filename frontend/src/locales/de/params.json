@@ -1,0 +1,12 @@
+{
+  "title": "Parameter",
+  "description": "Jeder Wert, den das Gateway gelesen hat, nach Gerät.",
+  "search": "Parameter suchen…",
+  "device": "Gerät",
+  "name": "Parameter",
+  "value": "Wert",
+  "waiting.title": "Noch keine Werte",
+  "waiting.description": "Das Gateway sendet seine Werte, sobald es verbunden ist.",
+  "noMatch.title": "Keine passenden Parameter",
+  "noMatch.description": "Versuche eine andere Suche oder wähle andere Geräte."
+}

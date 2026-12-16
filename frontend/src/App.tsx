@@ -1,153 +1,200 @@
-import { io } from "socket.io-client";
 import {
-	AppBar,
-	Breadcrumbs,
-	Divider,
-	Drawer,
-	IconButton,
-	List,
-	ListItem,
-	ListItemButton,
-	ListItemIcon,
-	ListItemText,
-	Toolbar,
-	Typography,
-} from "@suid/material";
-import MenuIcon from "@suid/icons-material/Menu";
-import { Params } from "./routes/Params";
-import { SocketIoProvider } from "./contexts/socket";
-import { StateProvider } from "./contexts/state";
-import { Route, Router } from "@solidjs/router";
-import { CanMonitor } from "./routes/CanMonitor";
-import { Pages } from "./routes/Pages";
-import { createSignal, For } from "solid-js";
-import { Monitor, Tune, Settings } from "@suid/icons-material";
-import { CONFIG } from "./config";
+  AppShell,
+  BrandMark,
+  Breadcrumbs,
+  type Crumb,
+  LanguageSwitcher,
+  Loadable,
+  Sidebar,
+  SidebarItem,
+  SidebarSection,
+  Skeleton,
+  Tag,
+  ThemeSwitch,
+  Topbar,
+  createAppearance,
+} from "@kiesel-ui/kiesel";
+import { useLocation } from "@solidjs/router";
+import type { JSX } from "@solidjs/web";
+import {
+  Activity as ActivityIcon,
+  House as HouseIcon,
+  LayoutGrid as LayoutGridIcon,
+  Radar as RadarIcon,
+  TableProperties as TablePropertiesIcon,
+  Thermometer as ThermometerIcon,
+} from "lucide";
+import { For, Loading, createMemo, createSignal } from "solid-js";
 import { CatalogProvider, useCatalog } from "./contexts/catalog";
+import { ParamStateProvider } from "./contexts/params";
+import { SocketProvider, useSocket } from "./contexts/socket";
+import { i18n, language, setLanguage, t } from "./i18n";
+import { isWithin, mixerNumber, normalizePath, pageIcon, pageName, parentPath, sectionRoot } from "./names";
 
-export default function App() {
-	const socket = io(CONFIG.WEBSOCKET_URL);
-	const [showDrawer, setShowDrawer] = createSignal<boolean>(false);
-	return (
-		<>
-			<CatalogProvider>
-				<SocketIoProvider socket={socket}>
-					<StateProvider>
-						<AppBar>
-							<Toolbar>
-								<IconButton
-									size="large"
-									edge="start"
-									color="inherit"
-									aria-label="menu"
-									sx={{ mr: 2 }}
-									onClick={() => setShowDrawer(!showDrawer())}
-								>
-									<MenuIcon />
-								</IconButton>
-								<Typography variant="h6" component="div" sx={{ mr: "2em" }}>
-									Thermagate
-								</Typography>
-								<Breadcrumbs
-									sx={{ flexGrow: 1 }}
-									id="breadcrumbs"
-									style={{ color: "inherit" }}
-								/>
-								<div id="portal" />
-							</Toolbar>
-						</AppBar>
-						<Drawer open={showDrawer()} onClose={() => setShowDrawer(false)}>
-							<List>
-								<PagesMenu setShowDrawer={setShowDrawer} />
-								<Divider />
-								<ListItem disablePadding>
-									<ListItemButton<"a">
-										component="a"
-										href="/can-monitor"
-										onClick={() => setShowDrawer(false)}
-									>
-										<ListItemIcon>
-											<Monitor />
-										</ListItemIcon>
-										<ListItemText primary="CAN monitor" />
-									</ListItemButton>
-								</ListItem>
-								<ListItem disablePadding>
-									<ListItemButton<"a">
-										component="a"
-										href="/params"
-										onClick={() => setShowDrawer(false)}
-									>
-										<ListItemIcon>
-											<Tune />
-										</ListItemIcon>
-										<ListItemText primary="Parameters" />
-									</ListItemButton>
-								</ListItem>
-							</List>
-						</Drawer>
-						{/* FIXME this is silly */}
-						<h1>&nbsp;</h1>
-						<Router>
-							<Route path="/pages" component={Pages} />
-							<Route path="/pages/*pagePath" component={Pages} />
-							<Route path="/can-monitor" component={CanMonitor} />
-							<Route path="/params" component={Params} />
-						</Router>
-					</StateProvider>
-				</SocketIoProvider>
-			</CatalogProvider>
-		</>
-	);
+/** The page below /pages/ the location shows ("" the overview, also at /) – undefined elsewhere */
+function currentPage(pathname: string): string | undefined {
+  if (pathname === "/") return "";
+  if (pathname !== "/pages" && !pathname.startsWith("/pages/")) return undefined;
+  return normalizePath(pathname.slice("/pages".length));
 }
 
-function pageTitle(path: string) {
-	if (path === "") {
-		return "Overview";
-	}
-	const segment = path.split("/").at(-1) || path;
-	return segment
-		.split("-")
-		.map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-		.join(" ");
+/** The root layout: the providers and the application's frame around the routes */
+export function App(props: { children: JSX.Element }) {
+  return (
+    <SocketProvider>
+      <CatalogProvider>
+        <ParamStateProvider>
+          <Shell>{props.children}</Shell>
+        </ParamStateProvider>
+      </CatalogProvider>
+    </SocketProvider>
+  );
 }
 
-function PagesMenu(props: { setShowDrawer: (showDrawer: boolean) => void }) {
-	const catalog = useCatalog();
-	return (
-		<>
-			<ListItem disablePadding>
-				<ListItemButton<"a">
-					component="a"
-					href="/pages"
-					onClick={() => props.setShowDrawer(false)}
-				>
-					<ListItemIcon>
-						<Settings />
-					</ListItemIcon>
-					<ListItemText primary="Pages" secondary="Overview" />
-				</ListItemButton>
-			</ListItem>
-			<For each={catalog.pages.filter((page) => page.path !== "")}>
-				{(page) => {
-					const depth = page.path.split("/").length;
-					return (
-						<ListItem disablePadding>
-							<ListItemButton<"a">
-								component="a"
-								href={`/pages/${page.path}`}
-								sx={{ pl: `${0.8 + depth * 1.3}rem` }}
-								onClick={() => props.setShowDrawer(false)}
-							>
-								<ListItemIcon sx={{ minWidth: "2rem" }}>
-									<Settings fontSize="small" />
-								</ListItemIcon>
-								<ListItemText primary={pageTitle(page.path)} secondary={page.path} />
-							</ListItemButton>
-						</ListItem>
-					);
-				}}
-			</For>
-		</>
-	);
+function Shell(props: { children: JSX.Element }) {
+  const { reload } = useCatalog();
+  const { connected } = useSocket();
+  const location = useLocation();
+  const look = createAppearance();
+  const [mobileNav, setMobileNav] = createSignal(false);
+  const [collapsed, setCollapsed] = createSignal(false);
+
+  const crumbs = createMemo((): Crumb[] => {
+    const pathname = location.pathname;
+    if (pathname === "/can-monitor") return [{ label: t("app.nav.canMonitor"), icon: ActivityIcon }];
+    if (pathname === "/params") return [{ label: t("app.nav.params"), icon: TablePropertiesIcon }];
+    if (pathname === "/bus-scan") return [{ label: t("app.nav.busScan"), icon: RadarIcon }];
+    const page = currentPage(pathname);
+    if (page === undefined) return [];
+    const segments = page ? page.split("/") : [];
+    return [
+      { label: t("app.nav.pages"), icon: LayoutGridIcon, href: "/pages" },
+      ...segments.map((_, i) => {
+        const path = segments.slice(0, i + 1).join("/");
+        return { label: pageName(path), href: i < segments.length - 1 ? `/pages/${path}` : undefined };
+      }),
+    ];
+  });
+
+  return (
+    <AppShell
+      fill={location.pathname === "/can-monitor"}
+      sidebar={<Nav collapsed={collapsed()} current={currentPage(location.pathname)} pathname={location.pathname} />}
+      mobileNav={<Nav embedded current={currentPage(location.pathname)} pathname={location.pathname} onNavigate={() => setMobileNav(false)} />}
+      mobileNavOpen={mobileNav()}
+      onMobileNavClose={() => setMobileNav(false)}
+      topbar={
+        <Topbar
+          onMenu={() => setMobileNav(true)}
+          onToggleSidebar={() => setCollapsed(!collapsed())}
+          sidebarOpen={!collapsed()}
+          actions={
+            <Tag tone={connected() ? "success" : "danger"} dot>
+              {connected() ? t("app.connection.connected") : t("app.connection.disconnected")}
+            </Tag>
+          }
+          wideActions={
+            <>
+              <LanguageSwitcher languages={i18n.languages} value={language()} onChange={setLanguage} />
+              <ThemeSwitch theme={look.theme()} onChange={(mode) => look.update({ mode })} />
+            </>
+          }
+        >
+          <Breadcrumbs items={crumbs()} fit />
+        </Topbar>
+      }
+    >
+      <Loadable label={t("app.catalog.loading")} errorTitle={t("app.catalog.error")} onRetry={reload} size="lg" fill>
+        {props.children}
+      </Loadable>
+    </AppShell>
+  );
+}
+
+/**
+ * The navigation: the heat pump's pages as the catalog has them – the areas,
+ * the pages of the open one – then the tools.
+ */
+function Nav(props: { current: string | undefined; pathname: string; collapsed?: boolean; embedded?: boolean; onNavigate?: () => void }) {
+  const { catalog } = useCatalog();
+  const mixers = createMemo(() => catalog().pages.filter((page) => mixerNumber(page.path) !== undefined));
+  const navigated = () => props.onNavigate?.();
+  return (
+    <Sidebar
+      label={t("app.nav.label")}
+      collapsed={props.collapsed}
+      embedded={props.embedded}
+      header={<BrandMark logo={ThermometerIcon} label="Thermagate" href="/pages" />}
+    >
+      <SidebarSection title={t("app.nav.heatPump")}>
+        <SidebarItem label={t("app.nav.overview")} icon={HouseIcon} href="/pages" active={props.current === ""} onClick={navigated} />
+        <Loading fallback={<Skeleton lines={6} />}>
+          <SectionPages root="" current={props.current} onNavigate={navigated} />
+        </Loading>
+      </SidebarSection>
+      <Loading>
+        <For each={mixers()}>
+          {(mixer) => (
+            <SidebarSection title={t("app.nav.mixer", { n: mixerNumber(mixer.path) ?? 0 })}>
+              <SidebarItem
+                label={t("app.nav.overview")}
+                icon={HouseIcon}
+                href={`/pages/${mixer.path}`}
+                active={props.current === mixer.path}
+                onClick={navigated}
+              />
+              <SectionPages root={mixer.path} current={props.current} onNavigate={navigated} />
+            </SidebarSection>
+          )}
+        </For>
+      </Loading>
+      <SidebarSection title={t("app.nav.tools")}>
+        <SidebarItem label={t("app.nav.params")} icon={TablePropertiesIcon} href="/params" active={props.pathname === "/params"} onClick={navigated} />
+        <SidebarItem
+          label={t("app.nav.canMonitor")}
+          icon={ActivityIcon}
+          href="/can-monitor"
+          active={props.pathname === "/can-monitor"}
+          onClick={navigated}
+        />
+        <SidebarItem label={t("app.nav.busScan")} icon={RadarIcon} href="/bus-scan" active={props.pathname === "/bus-scan"} onClick={navigated} />
+      </SidebarSection>
+    </Sidebar>
+  );
+}
+
+/** A section's pages: its areas, with the pages of the open one */
+function SectionPages(props: { root: string; current: string | undefined; onNavigate: () => void }) {
+  const { catalog } = useCatalog();
+  const children = (path: string) =>
+    catalog().pages.filter((page) => page.path !== "" && page.path !== path && parentPath(page.path) === path && sectionRoot(page.path) === props.root);
+  return (
+    <For each={children(props.root)}>
+      {(area) => (
+        <SidebarItem
+          label={pageName(area.path)}
+          icon={pageIcon(area.path)}
+          href={`/pages/${area.path}`}
+          active={props.current === area.path}
+          ancestor={props.current !== area.path && isWithin(props.current, area.path)}
+          expanded={isWithin(props.current, area.path)}
+          onClick={props.onNavigate}
+        >
+          <For each={children(area.path)}>
+            {(page) => (
+              <SidebarItem
+                nested
+                label={pageName(page.path)}
+                icon={pageIcon(page.path)}
+                href={`/pages/${page.path}`}
+                active={props.current === page.path}
+                ancestor={props.current !== page.path && isWithin(props.current, page.path)}
+                onClick={props.onNavigate}
+              />
+            )}
+          </For>
+        </SidebarItem>
+      )}
+    </For>
+  );
 }

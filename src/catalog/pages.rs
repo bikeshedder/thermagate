@@ -7,6 +7,9 @@ use super::error::CatalogError;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Page {
     pub path: String,
+    /// A view of its own in the web UI that computes from the params ("cop")
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
     #[serde(default = "Vec::new")]
     pub params: Vec<PageParam>,
 }

@@ -1,0 +1,18 @@
+{
+  "nav.label": "Navigation",
+  "nav.heatPump": "Heat pump",
+  "nav.overview": "Overview",
+  "nav.mixer": "Mixer {$n}",
+  "nav.pages": "Pages",
+  "nav.tools": "Tools",
+  "nav.params": "Parameters",
+  "nav.canMonitor": "CAN monitor",
+  "nav.busScan": "Bus scan",
+  "connection.connected": "Connected",
+  "connection.disconnected": "Disconnected",
+  "catalog.loading": "Loading the catalog…",
+  "catalog.error": "The catalog couldn't be loaded",
+  "notFound.title": "Page not found",
+  "notFound.description": "There is no page at {$path}.",
+  "notFound.home": "To the overview"
+}

@@ -1,0 +1,13 @@
+{
+  "celsius": "{$value} °C",
+  "kelvin": "{$value} K",
+  "kilowatt": "{$value} kW",
+  "kilowattHour": "{$value} kWh",
+  "litresPerHour": "{$value} l/h",
+  "bar": "{$value} bar",
+  "hours": "{$value} h",
+  "percent": "{$value}%",
+  "ampere": "{$value} A",
+  "minutes": "{$value} min",
+  "seconds": "{$value} s"
+}

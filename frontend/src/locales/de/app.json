@@ -1,0 +1,18 @@
+{
+  "nav.label": "Navigation",
+  "nav.heatPump": "Wärmepumpe",
+  "nav.overview": "Übersicht",
+  "nav.mixer": "Mischer {$n}",
+  "nav.pages": "Seiten",
+  "nav.tools": "Werkzeuge",
+  "nav.params": "Parameter",
+  "nav.canMonitor": "CAN-Monitor",
+  "nav.busScan": "Busscan",
+  "connection.connected": "Verbunden",
+  "connection.disconnected": "Getrennt",
+  "catalog.loading": "Katalog wird geladen…",
+  "catalog.error": "Der Katalog konnte nicht geladen werden",
+  "notFound.title": "Seite nicht gefunden",
+  "notFound.description": "Unter {$path} gibt es keine Seite.",
+  "notFound.home": "Zur Übersicht"
+}

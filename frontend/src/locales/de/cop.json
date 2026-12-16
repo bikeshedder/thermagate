@@ -1,0 +1,9 @@
+{
+  "month": "Monat",
+  "year": "Jahr",
+  "heat": "Energie Wärmepumpe",
+  "electrical": "Elektrische Energie",
+  "cop": "CoP",
+  "yearCop": "CoP des Jahres",
+  "byMonth": "CoP nach Monat"
+}

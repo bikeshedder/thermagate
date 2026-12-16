@@ -10,13 +10,13 @@ export const CanParam = z.object({
     id: z.number(),
     name: z.string().nullable(),
 })
-export type CanParam = z.infer<typeof Param>
+export type CanParam = z.infer<typeof CanParam>
 
 export const CanDevice = z.object({
     id: z.number(),
     name: z.string().nullable(),
 })
-export type CanDevice = z.infer<typeof Device>
+export type CanDevice = z.infer<typeof CanDevice>
 
 export const Device = z.object({
     id: z.number(),
@@ -105,3 +105,23 @@ export type ParamMessage = z.infer<typeof ParamMessage>
 
 export const ParamsMessage = z.record(z.string(), z.record(z.string(), ParamValue))
 export type ParamsMessage = z.infer<typeof ParamsMessage>
+
+export const DeviceStatus = z.enum(["found", "lost", "missing", "not_scanned"])
+export type DeviceStatus = z.infer<typeof DeviceStatus>
+
+export const ScannedDevice = z.object({
+    device: z.object({ id: z.number(), name: z.string() }),
+    status: DeviceStatus,
+    module_id: z.number().nullable(),
+    sw_version: z.string().nullable(),
+    params: z.number(),
+    active: z.boolean(),
+})
+export type ScannedDevice = z.infer<typeof ScannedDevice>
+
+export const ScanState = z.object({
+    scanning: z.boolean(),
+    finished_at: z.number().nullable(),
+    devices: z.array(ScannedDevice),
+})
+export type ScanState = z.infer<typeof ScanState>

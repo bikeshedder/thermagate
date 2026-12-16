@@ -58,6 +58,8 @@ publish = true          # publish to MQTT and Home Assistant (default)
 
 A `[[params]]` list in your `config.toml` replaces the default one completely.
 
+At startup thermagate scans the bus like the RoCon's bus scan: it asks every heat generator (`HG1`–`HG8`, "Kesselmodul"), mixer module (`HCM1`–`HCM15`, "Mischermodul") and operating module (`HC1`–`HC15`, "Bedienmodul") address for its module ID. Only the params of devices that answer are queried and published; other devices, like `Outdoor`, are always used. If `HG1` doesn't answer, the heat pump isn't ready yet, and thermagate scans again every 30 seconds. Found devices are kept. The "Bus scan" page of the web interface shows the result and scans again on request (`POST /api/v1/bus_scan`), e.g. after adding a module.
+
 ## MQTT topics
 
 All topics start with the device ID from `[device] id` (default: `thermagate`):
@@ -122,10 +124,11 @@ If you want to keep the existing gateway software for future reference you can a
 If you don't want to use the [binary release](https://github.com/bikeshedder/thermagate/releases) you can also build the code yourself:
 
 1. Clone this repository
-2. Install [NodeJS](https://nodejs.org/) 22 LTS or newer.
+2. Install [Bun](https://bun.sh/) 1.4.5 or newer.
 3. Install Rust 1.100 or newer following the [installation instructions](https://www.rust-lang.org/learn/get-started) from rust-lang.org.
-4. Run `npm ci` and `npm run build` from inside the `frontend` directory.
-5. Run `cargo build --release` to build the binary or `cargo run` to run the code directly.
+4. Clone [Kiesel UI](https://github.com/bikeshedder/kiesel) into `kiesel/` and run `bun install` and `bun run build:lib` inside it – the frontend's component library isn't on npm yet.
+5. Run `bun install` and `bun run build` from inside the `frontend` directory.
+6. Run `cargo build --release` to build the binary or `cargo run` to run the code directly.
 
 If you do want to build on your local workstation and just create a binary that can be run on a Raspberry PI or similar device you can also use [`cross`](https://crates.io/crates/cross) for cross compiling the binary.
 

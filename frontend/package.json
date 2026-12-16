@@ -2,22 +2,25 @@
   "name": "thermagate-frontend",
   "version": "0.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "build": "vite build",
-    "start": "vite"
+    "dev": "bunx --bun vite",
+    "build": "bunx --bun vite build",
+    "typecheck": "bunx --bun tsc --noEmit",
+    "i18n": "kiesel-i18n --app --strict"
   },
   "dependencies": {
-    "@solidjs/router": "^0.15",
-    "@suid/icons-material": "*",
-    "@suid/material": "*",
-    "socket.io-client": "^4.7.2",
-    "solid-js": "^1.9",
+    "@kiesel-ui/kiesel": "link:../kiesel",
+    "@solidjs/router": "^2.0.1",
+    "@solidjs/web": "^2.0.5",
+    "lucide": "^1.76.0",
+    "socket.io-client": "^4.8.1",
+    "solid-js": "^2.0.5",
     "zod": "^4"
   },
   "devDependencies": {
-    "@suid/vite-plugin": "*",
-    "typescript": "^5",
-    "vite": "*",
-    "vite-plugin-solid": "*"
+    "@solidjs/vite-plugin": "^3.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
   }
 }

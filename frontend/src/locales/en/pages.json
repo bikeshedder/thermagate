@@ -1,0 +1,11 @@
+{
+  "overview": "Overview",
+  "type": "Page",
+  "subPages": "Pages",
+  "params": "Values",
+  "writable": "Writable",
+  "notReadable": "Not readable",
+  "missingParam": "No catalog entry for {$name}",
+  "notFound.title": "Page not found",
+  "notFound.description": "The catalog has no page {#path/}."
+}

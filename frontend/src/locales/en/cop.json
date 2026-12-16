@@ -1,0 +1,9 @@
+{
+  "month": "Month",
+  "year": "Year",
+  "heat": "Heat pump energy",
+  "electrical": "Electrical energy",
+  "cop": "CoP",
+  "yearCop": "CoP of the year",
+  "byMonth": "CoP by month"
+}

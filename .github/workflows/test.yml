@@ -23,3 +23,26 @@ jobs:
       run: cargo build --all-features
     - name: Run tests
       run: cargo test --all-features
+
+  frontend:
+    name: Check frontend
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ./frontend
+    steps:
+    - uses: actions/checkout@v4
+    # Kiesel UI isn't on npm yet: the frontend links ../kiesel and uses its built lib/
+    - uses: actions/checkout@v4
+      with:
+        repository: bikeshedder/kiesel
+        path: kiesel
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: "1.4.5"
+    - run: bun install --frozen-lockfile && bun run build:lib
+      working-directory: ./kiesel
+    - run: bun install --frozen-lockfile
+    - run: bun run i18n
+    - run: bun run typecheck
+    - run: bun run build

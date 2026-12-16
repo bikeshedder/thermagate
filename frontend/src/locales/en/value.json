@@ -1,0 +1,9 @@
+{
+  "none": "No value",
+  "loading": "Loading",
+  "on": "On",
+  "off": "Off",
+  "timeRange": "{$start} – {$end}",
+  "unread": "Not read yet",
+  "unreadHint": "Not read yet: the gateway reads the params in [[params]] of its configuration, and any a device on the bus asks for."
+}

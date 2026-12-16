@@ -13,7 +13,7 @@ You have two options.
 
 The repository ships a [Dev Container](https://containers.dev/) definition in
 [`.devcontainer/`](./.devcontainer/). It provides a ready-to-go toolchain
-(Rust, Node.js, `cross`, Docker-in-Docker) so you don't have to install
+(Rust, Bun, `cross`, Docker-in-Docker) so you don't have to install
 anything on your machine beyond Docker and an editor that understands the spec.
 
 - **VS Code**: install the *Dev Containers* extension, open the repo, and
@@ -36,16 +36,34 @@ project *requires* the dev container.
 
 1. Install [Rust](https://www.rust-lang.org/learn/get-started) (see
    `rust-version` in [`Cargo.toml`](./Cargo.toml) for the minimum).
-2. Install [Node.js](https://nodejs.org/) 22 LTS or newer.
-3. Build the frontend:
+2. Install [Bun](https://bun.sh/) 1.4.5 or newer.
+3. Build [Kiesel UI](https://github.com/bikeshedder/kiesel), the frontend's
+   component library. It isn't on npm yet: the frontend links it from
+   `kiesel/` in the repo root (ignored by git) and uses its built `lib/`.
+
+   ```bash
+   git clone https://github.com/bikeshedder/kiesel.git
+   cd kiesel
+   bun install
+   bun run build:lib
+   ```
+
+   After a change in Kiesel, run `bun run build:lib` again; the frontend picks
+   it up without reinstalling.
+
+4. Build the frontend:
 
    ```bash
    cd frontend
-   npm ci
-   npm run build
+   bun install
+   bun run build
    ```
 
-4. Build/run the backend from the repo root:
+   `bun run dev` serves it with hot reloading (`.env.local` points it at a
+   running gateway); `bun run typecheck` and `bun run i18n` check the code and
+   the English and German texts in `src/locales/`.
+
+5. Build/run the backend from the repo root:
 
    ```bash
    cargo run            # run directly

@@ -1,0 +1,9 @@
+{
+  "none": "Kein Wert",
+  "loading": "Wird geladen",
+  "on": "Ein",
+  "off": "Aus",
+  "timeRange": "{$start} – {$end}",
+  "unread": "Noch nicht gelesen",
+  "unreadHint": "Noch nicht gelesen: Das Gateway liest die Parameter aus [[params]] seiner Konfiguration und alle, nach denen ein Gerät am Bus fragt."
+}

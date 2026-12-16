@@ -13,6 +13,11 @@ RUN apt-get update && export DEBIAN_FRONTEND=noninteractive \
    && apt-get -y install clang lld pkg-config libudev-dev cmake ripgrep iputils-ping can-utils \
    && apt-get autoremove -y && apt-get clean -y
 
+# Bun builds Kiesel UI (../kiesel), the frontend's component library
+ARG BUN_VERSION=1.4.5
+RUN apt-get update && apt-get -y install unzip && apt-get clean -y \
+   && curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash -s "bun-v${BUN_VERSION}"
+
 USER vscode
 
 #ENV HOME=/home/ubuntu

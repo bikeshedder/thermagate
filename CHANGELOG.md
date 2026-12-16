@@ -28,9 +28,20 @@ history: see "Upgrading from thermagate 0.2" in the README.
 - New configuration layout: `[device]`, `[mqtt]` and `[home_assistant]`.
   `thermagate check-config` lists what moved.
 - Rust 1.100 is required.
+- The web UI is built with [Kiesel UI](https://github.com/bikeshedder/kiesel)
+  on SolidJS 2 instead of SUID (Material UI): a sidebar with the catalog's
+  pages, light and dark, English and German. Building it needs Bun and a
+  Kiesel checkout in `kiesel/` (see CONTRIBUTING.md).
+- Values show the catalog's units and enum labels in the interface language.
+- Web UI: each mixer gets a section of its own in the sidebar instead of
+  sitting below "Terminal".
+- CAN monitor: filters by sender, receiver, type and parameter apply to the
+  recorded messages, and it keeps the last 2000.
 
 ### Added
 
+- Statistics › Month › CoP: the heat pump's energy divided by the
+  electrical energy, per month and for the year.
 - `thermagate migrate-hass` removes the Home Assistant entities of 0.2, so
   the new ones keep their entity IDs and history.
 
@@ -42,6 +53,7 @@ history: see "Upgrading from thermagate 0.2" in the README.
   instead of `temperature`.
 - Home Assistant entity names use the configured `language`; they were
   always German.
+- CAN monitor: the sender and receiver filters never matched a message.
 
 ## [0.2.2] - 2026-03-11
 

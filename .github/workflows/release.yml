@@ -17,13 +17,18 @@ jobs:
         working-directory: ./frontend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Kiesel UI isn't on npm yet: the frontend links ../kiesel and uses its built lib/
+      - uses: actions/checkout@v4
         with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run build
+          repository: bikeshedder/kiesel
+          path: kiesel
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: bun install --frozen-lockfile && bun run build:lib
+        working-directory: ./kiesel
+      - run: bun install --frozen-lockfile
+      - run: bun run build
       - uses: actions/upload-artifact@v4
         with:
           name: frontend

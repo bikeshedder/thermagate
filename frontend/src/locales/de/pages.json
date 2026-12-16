@@ -1,0 +1,11 @@
+{
+  "overview": "Übersicht",
+  "type": "Seite",
+  "subPages": "Seiten",
+  "params": "Werte",
+  "writable": "Schreibbar",
+  "notReadable": "Nicht lesbar",
+  "missingParam": "Kein Katalogeintrag für {$name}",
+  "notFound.title": "Seite nicht gefunden",
+  "notFound.description": "Der Katalog hat keine Seite {#path/}."
+}

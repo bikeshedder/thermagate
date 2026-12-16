@@ -1,0 +1,12 @@
+{
+  "title": "Parameters",
+  "description": "Every value the gateway has read, by device.",
+  "search": "Search parameters…",
+  "device": "Device",
+  "name": "Parameter",
+  "value": "Value",
+  "waiting.title": "No values yet",
+  "waiting.description": "The gateway sends its values as soon as it is connected.",
+  "noMatch.title": "No parameters match",
+  "noMatch.description": "Try another search or choose other devices."
+}
