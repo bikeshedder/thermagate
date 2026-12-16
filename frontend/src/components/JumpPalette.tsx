@@ -73,7 +73,7 @@ export function JumpPalette(props: { open: boolean; onClose: () => void }) {
     const paramsGroup = t("app.jump.params");
     const pages: Command[] = catalog().pages.map((page) => ({
       id: `page:${page.path}`,
-      label: page.path ? pageName(page.path) : t("app.nav.overview"),
+      label: page.path ? pageName(page.path) : t("app.nav.pages"),
       description: trail(page.path) || undefined,
       icon: page.path ? pageIcon(page.path) : HouseIcon,
       group: pagesGroup,
@@ -94,7 +94,7 @@ export function JumpPalette(props: { open: boolean; onClose: () => void }) {
         onPages.push({
           id: `param:${key}`,
           label,
-          description: [param, deviceName(device), page.path ? pageName(page.path) : t("app.nav.overview")].join(" · "),
+          description: [param, deviceName(device), page.path ? pageName(page.path) : t("app.nav.pages")].join(" · "),
           icon: SlidersHorizontalIcon,
           group: paramsGroup,
           keywords: [param, device],

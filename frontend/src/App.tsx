@@ -19,6 +19,7 @@ import { useLocation } from "@solidjs/router";
 import type { JSX } from "@solidjs/web";
 import {
   Activity as ActivityIcon,
+  Gauge as GaugeIcon,
   House as HouseIcon,
   LayoutGrid as LayoutGridIcon,
   Radar as RadarIcon,
@@ -33,9 +34,8 @@ import { SocketProvider, useSocket } from "./contexts/socket";
 import { i18n, language, setLanguage, t } from "./i18n";
 import { isWithin, mixerNumber, normalizePath, pageIcon, pageName, parentPath, sectionRoot } from "./names";
 
-/** The page below /pages/ the location shows ("" the overview, also at /) – undefined elsewhere */
+/** The page below /pages/ the location shows ("" the device menus' overview) – undefined elsewhere */
 function currentPage(pathname: string): string | undefined {
-  if (pathname === "/") return "";
   if (pathname !== "/pages" && !pathname.startsWith("/pages/")) return undefined;
   return normalizePath(pathname.slice("/pages".length));
 }
@@ -75,6 +75,7 @@ function Shell(props: { children: JSX.Element }) {
 
   const crumbs = createMemo((): Crumb[] => {
     const pathname = location.pathname;
+    if (pathname === "/") return [{ label: t("dashboard.title"), icon: GaugeIcon }];
     if (pathname === "/can-monitor") return [{ label: t("app.nav.canMonitor"), icon: ActivityIcon }];
     if (pathname === "/params") return [{ label: t("app.nav.params"), icon: TablePropertiesIcon }];
     if (pathname === "/bus-scan") return [{ label: t("app.nav.busScan"), icon: RadarIcon }];
@@ -142,10 +143,11 @@ function Nav(props: { current: string | undefined; pathname: string; collapsed?:
       label={t("app.nav.label")}
       collapsed={props.collapsed}
       embedded={props.embedded}
-      header={<BrandMark logo={ThermometerIcon} label="Thermagate" href="/pages" />}
+      header={<BrandMark logo={ThermometerIcon} label="Thermagate" href="/" />}
     >
       <SidebarSection title={t("app.nav.heatPump")}>
-        <SidebarItem label={t("app.nav.overview")} icon={HouseIcon} href="/pages" active={props.current === ""} onClick={navigated} />
+        <SidebarItem label={t("app.nav.overview")} icon={GaugeIcon} href="/" active={props.pathname === "/"} onClick={navigated} />
+        <SidebarItem label={t("app.nav.pages")} icon={LayoutGridIcon} href="/pages" active={props.current === ""} onClick={navigated} />
         <Loading fallback={<Skeleton lines={6} />}>
           <SectionPages root="" current={props.current} onNavigate={navigated} />
         </Loading>

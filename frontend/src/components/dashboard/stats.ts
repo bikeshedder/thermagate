@@ -1,0 +1,94 @@
+import z from "zod";
+import { apiUrl } from "../../config";
+import { Value } from "../../schema";
+
+/**
+ * The gateway's statistics: summaries of a range or of each day, series of
+ * measurements and the changes of states. Times are unix seconds.
+ */
+
+const MinAvgMax = z.object({ min: z.number(), avg: z.number(), max: z.number() });
+
+export const Summary = z.object({
+  from: z.number(),
+  to: z.number(),
+  compressor: z
+    .object({
+      /** Seconds it ran */
+      runtime: z.number(),
+      starts: z.number(),
+      /** Seconds per start */
+      averageRun: z.number().nullable(),
+      /** When the current run began, if it runs at the end of the range */
+      runningSince: z.number().nullable(),
+    })
+    .nullable(),
+  defrosts: z.number().nullable(),
+  hotWaterCycles: z.number().nullable(),
+  /** How much each counter rose (kWh, h) */
+  counters: z.record(z.string(), z.number()),
+  /** Heat ÷ electrical energy, from the counters (whole kWh) */
+  cop: z.number().nullable(),
+  /** kWh of the backup heater */
+  backupHeater: z.number().nullable(),
+  /** kWh of heat worked out from volume flow and delta T */
+  heatEstimate: z.number().nullable(),
+  outsideTemp: MinAvgMax.nullable(),
+  deltaT: MinAvgMax.nullable(),
+});
+export type Summary = z.infer<typeof Summary>;
+
+export const Day = Summary.extend({ date: z.string() });
+export type Day = z.infer<typeof Day>;
+
+const Series = z.object({
+  device: z.string(),
+  param: z.string(),
+  /** Bucket length in seconds */
+  step: z.number(),
+  /** [t, avg, min, max] */
+  points: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])),
+});
+export type Series = z.infer<typeof Series>;
+
+const States = z.object({
+  device: z.string(),
+  param: z.string(),
+  initial: Value.optional(),
+  /** null: unknown – the gateway wasn't running */
+  changes: z.array(z.tuple([z.number(), Value])),
+});
+export type States = z.infer<typeof States>;
+
+export const HOUR = 60 * 60;
+export const DAY = 24 * HOUR;
+
+export const now = () => Math.floor(Date.now() / 1000);
+
+/** A route's JSON – null while the history is disabled or doesn't have it */
+async function get<T>(route: string, query: Record<string, string | number>, schema: z.ZodType<T>): Promise<T | null> {
+  const search = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)]));
+  const response = await fetch(apiUrl(`${route}?${search}`));
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  const data = schema.safeParse(await response.json());
+  if (!data.success) {
+    console.warn(`Unsupported answer of ${route}:`, data.error);
+    return null;
+  }
+  return data.data;
+}
+
+/** The statistics of from..to */
+export const fetchSummary = (from: number, to: number) => get("history/summary", { from, to }, Summary);
+
+/** The statistics of each local day from..to touches */
+export const fetchDaily = (from: number, to: number) => get("history/daily", { from, to }, z.array(Day));
+
+/** Series of one device's params (device `derived` for heat_power, delta_t) */
+export const fetchSeries = (device: string, params: string[], from: number, to: number) =>
+  get("history/series", { device, param: params.join(","), from, to }, z.array(Series));
+
+/** The changes of a state (mode, status_compressor) */
+export const fetchStates = (device: string, param: string, from: number, to: number) =>
+  get("history/states", { device, param, from, to }, States);
