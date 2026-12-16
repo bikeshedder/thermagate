@@ -1,11 +1,11 @@
-import { Button, Card, Cluster, SegmentedControl, Select, Stack, Text } from "@kiesel-ui/kiesel";
+import { Button, Card, Cluster, SegmentedControl, Select, Stack, Text, useDevice } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { CalendarDays as CalendarDaysIcon, Droplet as DropletIcon, LogOut as LogOutIcon, PartyPopper as PartyPopperIcon, SlidersHorizontal as SlidersIcon } from "lucide";
 import { Show, createMemo, createSignal } from "solid-js";
 import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
 import { useWrite } from "../write";
-import { useLive, useNarrow } from "./live";
+import { useLive } from "./live";
 
 /** The modes chosen here; Party and Vacation have their own pages, Manual is for the installer */
 const MODES = ["Standby", "Auto1", "Auto2", "Heating", "Reduce", "Summer", "Cooling"];
@@ -23,7 +23,8 @@ export function ModeCard(): JSX.Element {
   const { params } = useCatalog();
   const [pending, setPending] = createSignal<string>();
   const [error, setError] = createSignal<string>();
-  const narrow = useNarrow();
+  const device = useDevice();
+  const narrow = () => device.narrow();
 
   const options = createMemo(() =>
     variantsOf(params().get("operating_mode"))

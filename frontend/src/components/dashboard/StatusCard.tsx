@@ -1,10 +1,10 @@
-import { Callout, Card, Grid, Skeleton, Stat, Text, useLocale } from "@kiesel-ui/kiesel";
+import { Callout, Card, Grid, Skeleton, Stat, Text, useLocale, useDevice } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { Droplet as DropletIcon, Flame as FlameIcon, Gauge as GaugeIcon, Power as PowerIcon, Snowflake as SnowflakeIcon, Sun as SunIcon, Zap as ZapIcon } from "lucide";
 import { Loading, Show, createMemo } from "solid-js";
 import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
-import { useLive, useNarrow, useNow } from "./live";
+import { useLive, useNow } from "./live";
 import { DAY, type Summary, fetchSummary } from "./stats";
 
 /** Below this much electrical energy (whole kWh) a COP from the counters says too little */
@@ -19,7 +19,8 @@ export function StatusCard(): JSX.Element {
   const locale = useLocale();
   const { params } = useCatalog();
   const time = useNow(60);
-  const narrow = useNarrow();
+  const device = useDevice();
+  const narrow = () => device.narrow();
   const size = () => (narrow() ? "sm" : undefined);
   const day = createMemo(() => fetchSummary(time() - DAY, time()).catch(() => null));
   const week = createMemo(() => fetchSummary(time() - 7 * DAY, time()).catch(() => null));
@@ -62,7 +63,7 @@ export function StatusCard(): JSX.Element {
           </Callout>
         )}
       </Show>
-      <Grid min="120px" gap={4} stats>
+      <Grid min="120px" gap={4} fit stats>
         <Stat
           size={size()}
           label={t("dashboard.status.outside")}

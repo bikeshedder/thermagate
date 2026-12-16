@@ -1,8 +1,10 @@
-import { ObjectHeader, PageContent, Stack } from "@kiesel-ui/kiesel";
+import { Grid, ObjectHeader, PageContent, Stack, useDevice } from "@kiesel-ui/kiesel";
 import { Gauge as GaugeIcon } from "lucide";
 import { createEffect } from "solid-js";
+import { FlowCard } from "../components/dashboard/FlowCard";
 import { ModeCard } from "../components/dashboard/ModeCard";
 import { StatusCard } from "../components/dashboard/StatusCard";
+import { TodayCard } from "../components/dashboard/TodayCard";
 import { useSocket } from "../contexts/socket";
 import { t } from "../i18n";
 
@@ -16,6 +18,7 @@ const SETTINGS = [
 /** Everything that matters at a glance: what the heat pump does, what it did today, and the knobs used most */
 export function Dashboard() {
   const { socket, connected } = useSocket();
+  const device = useDevice();
   createEffect(
     () => connected(),
     (on) => {
@@ -29,6 +32,10 @@ export function Dashboard() {
         <Stack gap={5}>
           <StatusCard />
           <ModeCard />
+          <Grid columns={device.narrow() ? 1 : [2, 1]} gap={5}>
+            <FlowCard />
+            <TodayCard />
+          </Grid>
         </Stack>
       </PageContent>
     </>

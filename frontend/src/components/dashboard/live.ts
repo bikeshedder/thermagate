@@ -48,14 +48,3 @@ export function useNow(seconds = 30) {
   return time;
 }
 
-/** Whether the window is narrower than `px` – a phone */
-export function useNarrow(px = 640) {
-  const query = matchMedia(`(max-width: ${px - 1}px)`);
-  const [narrow, setNarrow] = createSignal(query.matches);
-  onSettled(() => {
-    const onChange = () => setNarrow(query.matches);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
-  });
-  return narrow;
-}
