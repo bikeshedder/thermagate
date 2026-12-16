@@ -45,6 +45,27 @@ max_age = 60
 # back, in seconds.
 write_settle = 0.5
 
+# The built-in history: a log of settings changes and statistics of the
+# recorded params (min/avg/max per minute, 5 minutes and hour, transitions,
+# counters), in SQLite. Samples are collected in RAM and written once per
+# `flush_interval`, which spares SD cards.
+[history]
+enabled = true
+# The database file, e.g. /var/lib/thermagate/thermagate.db
+path = "thermagate.db"
+# How often the collected samples are written, in seconds. A power cut loses
+# at most this much.
+flush_interval = 900
+# How far apart the samples of a derived value (delta T, heat output) may be,
+# in seconds.
+max_skew = 20
+# The time zone of days and months; default: the system's.
+# timezone = "Europe/Berlin"
+# Days to keep the 1-minute and 5-minute statistics. Hourly ones are kept
+# forever.
+retention_1m = 14
+retention_5m = 365
+
 # The params that are published to MQTT and announced to Home Assistant.
 #
 # [[params]]
@@ -53,6 +74,7 @@ write_settle = 0.5
 # interval = 60           # query interval in seconds; default: [query] interval;
 #                         # 0: never query, only publish values seen on the bus
 # publish = true          # publish to MQTT and Home Assistant; default: true
+# record = true           # keep its statistics in the history; default: true
 
 [[params]]
 device = "HG1"
@@ -61,6 +83,7 @@ param = "outside_temp"
 [[params]]
 device = "Outdoor"
 param = "status_compressor"
+interval = 10
 
 [[params]]
 device = "HG1"
@@ -73,14 +96,17 @@ param = "operating_mode"
 [[params]]
 device = "HG1"
 param = "v"
+record = false  # the same value as another param
 
 [[params]]
 device = "HG1"
 param = "t_r"
+record = false  # the same value as another param
 
 [[params]]
 device = "HG1"
 param = "t_dhw"
+record = false  # the same value as another param
 
 [[params]]
 device = "HG1"
@@ -89,6 +115,7 @@ param = "t_au"
 [[params]]
 device = "HG1"
 param = "mode"
+interval = 10
 
 [[params]]
 device = "HG1"
@@ -201,18 +228,22 @@ param = "mixer_pump_pwm"
 [[params]]
 device = "HCM2"
 param = "mixer_info_1"
+record = false  # meaning unknown
 
 [[params]]
 device = "HCM2"
 param = "mixer_info_2"
+record = false  # meaning unknown
 
 [[params]]
 device = "HCM2"
 param = "mixer_info_3"
+record = false  # meaning unknown
 
 [[params]]
 device = "HCM2"
 param = "mixer_info_4"
+record = false  # meaning unknown
 
 [[params]]
 device = "HG1"

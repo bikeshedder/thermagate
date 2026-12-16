@@ -56,7 +56,7 @@ async fn run(args: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     let catalog = Catalog::load()?;
 
-    config.check_params(&catalog)?;
+    config.check(&catalog)?;
 
     match args.command {
         Command::CanMonitor => can_monitor::cmd(config, catalog).await,

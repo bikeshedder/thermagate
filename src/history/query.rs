@@ -1,0 +1,756 @@
+//! The read side: series, transitions and statistics for the API, from the
+//! database merged with what the buffer still holds in RAM.
+
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, RwLock},
+};
+
+use deadpool_sqlite::{Config as PoolConfig, Pool, PoolConfig as PoolSize, Runtime};
+use jiff::{Timestamp, tz::TimeZone};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+
+use super::{
+    HistoryError, Source,
+    buffer::{Acc, Bucket, Buffer, State, TIERS},
+    db::{SAMPLE_TABLES, configure},
+    derived, scale,
+    stats::{MinAvgMax, Timeline, counter_delta, energy, min_avg_max},
+    unix_now, value_of,
+};
+use crate::{
+    catalog::{
+        Catalog,
+        param::{Param, ParamType},
+    },
+    model::{unit::Unit, value::Value},
+};
+
+/// The most points a series gets: a finer tier is used while it stays below
+/// (a week of 5-minute buckets, a day of 1-minute ones)
+const MAX_POINTS: i64 = 7 * 288;
+
+/// The most days `daily` returns
+const MAX_DAYS: usize = 400;
+
+/// How far back a run that is still going is looked for
+const LOOKBACK: i64 = 2 * 86400;
+
+/// The params the statistics are made of: (device, param)
+const COMPRESSOR: (&str, &str) = ("outdoor", "status_compressor");
+const MODE: (&str, &str) = ("hg1", "mode");
+const OUTSIDE: (&str, &str) = ("hg1", "outside_temp");
+const BACKUP_HEATER: (&str, &str) = ("hg1", "buh_current_output");
+const HEAT_POWER: (&str, &str) = (derived::DEVICE, "heat_power");
+const DELTA_T: (&str, &str) = (derived::DEVICE, "delta_t");
+const HEAT: &str = "energy_hp_total";
+const ELECTRICAL: &str = "energy_electrical";
+const COUNTERS: &[&str] = &[
+    "energy_hp_heating",
+    "energy_hp_cooling",
+    "energy_hot_water",
+    HEAT,
+    ELECTRICAL,
+    "energy_ext_hot_water",
+    "energy_ext_heating",
+    "runtime_compressor",
+    "runtime_pump",
+];
+
+/// Reads the history
+#[derive(Clone)]
+pub struct History {
+    pool: Pool,
+    buffer: Arc<RwLock<Buffer>>,
+    catalog: Arc<Catalog>,
+    tz: TimeZone,
+    /// How long each tier is kept, in seconds
+    retention: [i64; 3],
+}
+
+/// A series' buckets: `[t, avg, min, max]`
+#[derive(Debug, Serialize)]
+pub struct Series {
+    pub device: String,
+    pub param: String,
+    pub unit: Option<Unit>,
+    /// The bucket length in seconds
+    pub step: i64,
+    pub points: Vec<[f64; 4]>,
+}
+
+/// A state's changes
+#[derive(Debug, Serialize)]
+pub struct States {
+    pub device: String,
+    pub param: String,
+    /// The state at `from`
+    pub initial: Option<Value>,
+    /// `[t, state]`; `null`: unknown (thermagate wasn't running)
+    pub changes: Vec<(i64, Option<Value>)>,
+}
+
+/// The compressor in a range
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Compressor {
+    /// Seconds it ran
+    pub runtime: i64,
+    pub starts: u32,
+    /// Seconds per start
+    pub average_run: Option<i64>,
+    /// When the current run began, if it runs at the end of the range
+    pub running_since: Option<i64>,
+}
+
+/// The statistics of a range
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub from: i64,
+    pub to: i64,
+    pub compressor: Option<Compressor>,
+    pub defrosts: Option<u32>,
+    pub hot_water_cycles: Option<u32>,
+    /// How much each counter rose (kWh, h)
+    pub counters: BTreeMap<&'static str, i64>,
+    /// Heat ÷ electrical energy, from the counters
+    pub cop: Option<f64>,
+    /// kWh of the backup heater
+    pub backup_heater: Option<f64>,
+    /// kWh of heat worked out from volume flow and delta T
+    pub heat_estimate: Option<f64>,
+    pub outside_temp: Option<MinAvgMax>,
+    pub delta_t: Option<MinAvgMax>,
+}
+
+/// The statistics of a local day
+#[derive(Debug, Serialize)]
+pub struct Day {
+    /// YYYY-MM-DD
+    pub date: String,
+    #[serde(flatten)]
+    pub summary: Summary,
+}
+
+/// A month of the heat pump's statistics
+#[derive(Debug, Serialize)]
+pub struct Month {
+    pub family: String,
+    /// YYYY-MM
+    pub month: String,
+    pub kwh: i64,
+}
+
+/// A change of a setting
+#[derive(Debug, Serialize)]
+pub struct SettingChange {
+    pub t: i64,
+    pub device: String,
+    pub param: String,
+    pub old: Option<Value>,
+    pub new: Option<Value>,
+    pub source: Option<Source>,
+}
+
+/// What a query needs besides the connection
+struct Ctx<'a> {
+    conn: &'a Connection,
+    buffer: &'a Buffer,
+    catalog: &'a Catalog,
+    retention: [i64; 3],
+    now: i64,
+}
+
+impl History {
+    pub fn new(
+        path: &Path,
+        buffer: Arc<RwLock<Buffer>>,
+        catalog: Arc<Catalog>,
+        tz: TimeZone,
+        retention: [i64; 2],
+    ) -> Result<Self, HistoryError> {
+        let mut config = PoolConfig::new(path);
+        config.pool = Some(PoolSize::new(2));
+        let pool = config
+            .create_pool(Runtime::Tokio1)
+            .map_err(|e| HistoryError::Pool(e.to_string()))?;
+        Ok(Self {
+            pool,
+            buffer,
+            catalog,
+            tz,
+            retention: [retention[0], retention[1], i64::MAX],
+        })
+    }
+
+    /// Runs `f` on a pooled connection while the buffer can't be flushed: what
+    /// it reads from the database and from RAM is one consistent state.
+    async fn with<R, F>(&self, f: F) -> Result<R, HistoryError>
+    where
+        R: Send + 'static,
+        F: FnOnce(&Ctx, &TimeZone) -> rusqlite::Result<R> + Send + 'static,
+    {
+        let conn = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| HistoryError::Pool(e.to_string()))?;
+        let buffer = self.buffer.clone();
+        let catalog = self.catalog.clone();
+        let tz = self.tz.clone();
+        let retention = self.retention;
+        conn.interact(move |conn| {
+            configure(conn)?;
+            conn.execute_batch("PRAGMA query_only = 1")?;
+            let buffer = buffer.read().expect("history buffer");
+            let ctx = Ctx {
+                conn,
+                buffer: &buffer,
+                catalog: &catalog,
+                retention,
+                now: unix_now(),
+            };
+            f(&ctx, &tz)
+        })
+        .await
+        .map_err(|e| HistoryError::Pool(e.to_string()))?
+        .map_err(HistoryError::from)
+    }
+
+    /// The buckets of `params` of `device` in `from..to`. `step` (60, 300,
+    /// 3600) picks the tier; else the finest one that still has the range
+    /// and gives at most `MAX_POINTS`.
+    pub async fn series(
+        &self,
+        device: String,
+        params: Vec<String>,
+        from: i64,
+        to: i64,
+        step: Option<i64>,
+    ) -> Result<Vec<Series>, HistoryError> {
+        self.with(move |ctx, _| {
+            let tier = step
+                .and_then(|step| TIERS.iter().position(|len| *len == step))
+                .unwrap_or_else(|| ctx.tier(from, to));
+            let mut series = Vec::new();
+            for param in params {
+                let Some((unit, scale)) = ctx.meta(&device, &param) else {
+                    continue;
+                };
+                let factor = 10f64.powi(scale as i32);
+                let points = match ctx.series_id(&device, &param)? {
+                    Some(id) => ctx
+                        .buckets(tier, id, from, to)?
+                        .iter()
+                        .map(|b| {
+                            [
+                                b.t as f64,
+                                b.acc.avg() / factor,
+                                b.acc.min as f64 / factor,
+                                b.acc.max as f64 / factor,
+                            ]
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                };
+                series.push(Series {
+                    device: device.clone(),
+                    param,
+                    unit,
+                    step: TIERS[tier],
+                    points,
+                });
+            }
+            Ok(series)
+        })
+        .await
+    }
+
+    /// The changes of a state in `from..=to`, and its state at `from`
+    pub async fn states(
+        &self,
+        device: String,
+        param: String,
+        from: i64,
+        to: i64,
+    ) -> Result<Option<States>, HistoryError> {
+        self.with(move |ctx, _| {
+            let Some(catalog_param) = ctx.catalog.param_by_name(&param) else {
+                return Ok(None);
+            };
+            let timeline = match ctx.series_id(&device, &param)? {
+                Some(id) => ctx.timeline(id, from, to)?,
+                None => Timeline::default(),
+            };
+            let value = |state: State| state.and_then(|raw| value_of(catalog_param, raw));
+            Ok(Some(States {
+                initial: value(timeline.initial),
+                changes: timeline
+                    .changes
+                    .iter()
+                    .map(|(t, state)| (*t, value(*state)))
+                    .collect(),
+                device,
+                param,
+            }))
+        })
+        .await
+    }
+
+    /// The statistics of `from..to`
+    pub async fn summary(&self, from: i64, to: i64) -> Result<Summary, HistoryError> {
+        self.with(move |ctx, _| ctx.summary(from, to)).await
+    }
+
+    /// The statistics of each local day that `from..to` touches
+    pub async fn daily(&self, from: i64, to: i64) -> Result<Vec<Day>, HistoryError> {
+        self.with(move |ctx, tz| {
+            let mut days = Vec::new();
+            let Ok(start) = Timestamp::from_second(from) else {
+                return Ok(days);
+            };
+            let mut date = start.to_zoned_datetime(tz.clone()).date();
+            while days.len() < MAX_DAYS {
+                let (Ok(day), Ok(next)) = (
+                    date.to_zoned_datetime(tz.clone()),
+                    date.tomorrow()
+                        .and_then(|d| d.to_zoned_datetime(tz.clone())),
+                ) else {
+                    break;
+                };
+                let (day_from, day_to) =
+                    (day.timestamp().as_second(), next.timestamp().as_second());
+                if day_from >= to {
+                    break;
+                }
+                days.push(Day {
+                    date: date.to_string(),
+                    summary: ctx.summary(day_from, day_to)?,
+                });
+                date = next.date();
+            }
+            Ok(days)
+        })
+        .await
+    }
+
+    /// The heat pump's monthly statistics
+    pub async fn months(&self) -> Result<Vec<Month>, HistoryError> {
+        self.with(|ctx, _| {
+            let mut stmt = ctx
+                .conn
+                .prepare("SELECT family, month, kwh FROM device_months ORDER BY month, family")?;
+            stmt.query_map([], |row| {
+                Ok(Month {
+                    family: row.get(0)?,
+                    month: row.get(1)?,
+                    kwh: row.get(2)?,
+                })
+            })?
+            .collect()
+        })
+        .await
+    }
+
+    /// The changes of settings in `from..to`, newest first (at most `limit`)
+    pub async fn settings_log(
+        &self,
+        from: i64,
+        to: i64,
+        device: Option<String>,
+        param: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<SettingChange>, HistoryError> {
+        self.with(move |ctx, _| {
+            let param_id = match &param {
+                Some(name) => match ctx.catalog.param_by_name(name) {
+                    Some(p) => Some(p.id),
+                    None => return Ok(Vec::new()),
+                },
+                None => None,
+            };
+            let mut stmt = ctx.conn.prepare(
+                "SELECT t, device, param_id, old_raw, new_raw, source FROM settings_log
+                 WHERE t >= ?1 AND t < ?2 AND (?3 IS NULL OR device = ?3)
+                     AND (?4 IS NULL OR param_id = ?4)
+                 ORDER BY t DESC LIMIT ?5",
+            )?;
+            let rows = stmt.query_map(params![from, to, device, param_id, limit], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, u16>(2)?,
+                    row.get::<_, Option<u16>>(3)?,
+                    row.get::<_, u16>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            })?;
+            let mut changes = Vec::new();
+            for row in rows {
+                let (t, device, param_id, old, new, source) = row?;
+                let param = ctx.catalog.param_by_id(param_id);
+                let decode = |raw: Option<u16>| {
+                    use crate::can::param::CanParam;
+                    param
+                        .zip(raw)
+                        .and_then(|(p, raw)| p.decode(raw.to_be_bytes()))
+                };
+                changes.push(SettingChange {
+                    t,
+                    device,
+                    param: param
+                        .map_or_else(|| format!("0x{param_id:04x}"), |p| p.name.to_string()),
+                    old: decode(old),
+                    new: decode(Some(new)),
+                    source: Source::from_i64(source),
+                });
+            }
+            Ok(changes)
+        })
+        .await
+    }
+}
+
+impl Ctx<'_> {
+    /// The unit and scale of a series
+    fn meta(&self, device: &str, param: &str) -> Option<(Option<Unit>, u32)> {
+        if device == derived::DEVICE {
+            return derived::by_name(param).map(|d| (Some(d.unit), d.scale));
+        }
+        self.catalog
+            .param_by_name(param)
+            .map(|p| (p.unit(), scale(p)))
+    }
+
+    /// The finest tier that still has `from` and gives at most `MAX_POINTS`
+    fn tier(&self, from: i64, to: i64) -> usize {
+        TIERS
+            .iter()
+            .zip(self.retention)
+            .position(|(len, kept)| {
+                (to - from) / len <= MAX_POINTS && from >= self.now.saturating_sub(kept)
+            })
+            .unwrap_or(TIERS.len() - 1)
+    }
+
+    fn series_id(&self, device: &str, param: &str) -> rusqlite::Result<Option<i64>> {
+        self.conn
+            .query_row(
+                "SELECT id FROM series WHERE device = ?1 AND param = ?2",
+                params![device, param],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// The buckets of a series starting in `from..to`, from the database and RAM
+    fn buckets(
+        &self,
+        tier: usize,
+        series: i64,
+        from: i64,
+        to: i64,
+    ) -> rusqlite::Result<Vec<Bucket>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT t, n, min, max, sum FROM {} WHERE t >= ?1 AND t < ?2 AND series = ?3 ORDER BY t",
+            SAMPLE_TABLES[tier]
+        ))?;
+        let mut buckets: Vec<Bucket> = stmt
+            .query_map(params![from, to, series], |row| {
+                Ok(Bucket {
+                    t: row.get(0)?,
+                    series,
+                    acc: Acc {
+                        n: row.get(1)?,
+                        min: row.get(2)?,
+                        max: row.get(3)?,
+                        sum: row.get(4)?,
+                    },
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for bucket in self.buffer.buckets(tier, series, from, to) {
+            // a bucket written partially at a shutdown, continued since
+            match buckets.binary_search_by_key(&bucket.t, |b| b.t) {
+                Ok(index) => buckets[index].acc.merge(&bucket.acc),
+                Err(index) => buckets.insert(index, bucket),
+            }
+        }
+        Ok(buckets)
+    }
+
+    /// The states of a series in `from..=to`, from the database and RAM
+    fn timeline(&self, series: i64, from: i64, to: i64) -> rusqlite::Result<Timeline> {
+        let initial = self
+            .conn
+            .prepare_cached(
+                "SELECT t, raw FROM states WHERE series = ?1 AND t <= ?2 ORDER BY t DESC LIMIT 1",
+            )?
+            .query_row(params![series, from], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, State>(1)?))
+            })
+            .optional()?;
+        let mut rows: Vec<(i64, State)> = initial.into_iter().collect();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t, raw FROM states WHERE series = ?1 AND t > ?2 AND t <= ?3 ORDER BY t",
+        )?;
+        for row in stmt.query_map(params![series, from, to], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })? {
+            rows.push(row?);
+        }
+        rows.extend(self.buffer.states(series, to));
+        rows.sort_by_key(|(t, _)| *t);
+        let mut timeline = Timeline {
+            from,
+            to: to.min(self.now),
+            ..Default::default()
+        };
+        for (t, state) in rows {
+            if t <= from {
+                timeline.initial = state;
+            } else if timeline
+                .changes
+                .last()
+                .map_or(timeline.initial, |(_, s)| *s)
+                != state
+            {
+                timeline.changes.push((t, state));
+            }
+        }
+        Ok(timeline)
+    }
+
+    /// The values of a counter: the one at `from` (if known), then each in
+    /// `from..=to`
+    fn counter_values(&self, series: i64, from: i64, to: i64) -> rusqlite::Result<Vec<i64>> {
+        let mut rows: Vec<(i64, i64)> = Vec::new();
+        let initial = self
+            .conn
+            .prepare_cached(
+                "SELECT t, raw FROM counters WHERE series = ?1 AND t <= ?2 ORDER BY t DESC LIMIT 1",
+            )?
+            .query_row(params![series, from], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        rows.extend(initial);
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t, raw FROM counters WHERE series = ?1 AND t > ?2 AND t <= ?3 ORDER BY t",
+        )?;
+        for row in stmt.query_map(params![series, from, to], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })? {
+            rows.push(row?);
+        }
+        rows.extend(self.buffer.counters(series, to));
+        rows.sort_by_key(|(t, _)| *t);
+        // the last value at or before `from` starts it
+        let start = rows.iter().rposition(|(t, _)| *t <= from).unwrap_or(0);
+        Ok(rows[start..].iter().map(|(_, raw)| *raw).collect())
+    }
+
+    /// The value of the enum code `code` of `param`
+    fn enum_value(&self, param: &str, code: &str) -> Option<i64> {
+        match &self.catalog.param_by_name(param)?.r#type {
+            ParamType::Enum8(e) => e
+                .variants
+                .iter()
+                .find(|v| v.code.as_str() == code)
+                .map(|v| i64::from(v.value)),
+            ParamType::Enum16(e) => e
+                .variants
+                .iter()
+                .find(|v| v.code.as_str() == code)
+                .map(|v| i64::from(v.value)),
+            _ => None,
+        }
+    }
+
+    fn param(&self, name: &str) -> Option<&Param> {
+        self.catalog.param_by_name(name)
+    }
+
+    fn summary(&self, from: i64, to: i64) -> rusqlite::Result<Summary> {
+        let to_now = to.min(self.now);
+        let tier = self.tier(from, to);
+        let len = TIERS[tier];
+
+        let compressor = match self.series_id(COMPRESSOR.0, COMPRESSOR.1)? {
+            Some(id) => {
+                // from further back, for a run that began before `from`
+                let extended = self.timeline(id, from - LOOKBACK, to)?;
+                let since = extended.on(|v| v != 0).since;
+                let run = clip(&extended, from).on(|v| v != 0);
+                Some(Compressor {
+                    runtime: run.seconds,
+                    starts: run.starts,
+                    average_run: (run.starts > 0).then(|| run.seconds / i64::from(run.starts)),
+                    running_since: since,
+                })
+            }
+            None => None,
+        };
+
+        let (mut defrosts, mut hot_water_cycles) = (None, None);
+        if let Some(id) = self.series_id(MODE.0, MODE.1)? {
+            let timeline = self.timeline(id, from, to)?;
+            let entries = |code: &str| {
+                self.enum_value(MODE.1, code)
+                    .map(|value| timeline.on(|v| v == value).starts)
+            };
+            defrosts = entries("Defrost");
+            hot_water_cycles = entries("HotWater");
+        }
+
+        let mut counters = BTreeMap::new();
+        for name in COUNTERS {
+            if let Some(id) = self.series_id("hg1", name)?
+                && let Some(delta) = counter_delta(&self.counter_values(id, from, to_now)?)
+            {
+                counters.insert(*name, delta);
+            }
+        }
+        let cop = match (counters.get(HEAT), counters.get(ELECTRICAL)) {
+            (Some(heat), Some(electrical)) if *electrical > 0 => {
+                Some(*heat as f64 / *electrical as f64)
+            }
+            _ => None,
+        };
+
+        let buckets = |(device, param): (&str, &str)| -> rusqlite::Result<Option<Vec<Bucket>>> {
+            match self.series_id(device, param)? {
+                Some(id) => self.buckets(tier, id, from, to).map(Some),
+                None => Ok(None),
+            }
+        };
+        let param_scale = |name: &str| self.param(name).map_or(0, scale);
+        let derived_scale = |name: &str| derived::by_name(name).map_or(0, |d| d.scale);
+
+        Ok(Summary {
+            from,
+            to,
+            compressor,
+            defrosts,
+            hot_water_cycles,
+            counters,
+            cop,
+            backup_heater: buckets(BACKUP_HEATER)?
+                .and_then(|b| energy(&b, len, param_scale(BACKUP_HEATER.1))),
+            heat_estimate: buckets(HEAT_POWER)?
+                .and_then(|b| energy(&b, len, derived_scale(HEAT_POWER.1))),
+            outside_temp: buckets(OUTSIDE)?.and_then(|b| min_avg_max(&b, param_scale(OUTSIDE.1))),
+            delta_t: buckets(DELTA_T)?.and_then(|b| min_avg_max(&b, derived_scale(DELTA_T.1))),
+        })
+    }
+}
+
+/// The part of a timeline from `from` on
+fn clip(timeline: &Timeline, from: i64) -> Timeline {
+    let mut clipped = Timeline {
+        from: from.max(timeline.from),
+        to: timeline.to,
+        initial: timeline.initial,
+        changes: Vec::new(),
+    };
+    for (t, state) in &timeline.changes {
+        if *t <= from {
+            clipped.initial = *state;
+        } else {
+            clipped.changes.push((*t, *state));
+        }
+    }
+    clipped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::{buffer::Pending, db::Db};
+
+    const T0: i64 = 1_800_000_000 - 1_800_000_000 % 86400;
+
+    #[test]
+    fn summary_from_database_and_ram() {
+        let mut db = Db::open_in_memory().unwrap();
+        let catalog = Catalog::load().unwrap();
+        let compressor = db.series_id("outdoor", "status_compressor").unwrap();
+        let mode = db.series_id("hg1", "mode").unwrap();
+        let heat = db.series_id("hg1", HEAT).unwrap();
+        let electrical = db.series_id("hg1", ELECTRICAL).unwrap();
+        let outside = db.series_id("hg1", "outside_temp").unwrap();
+
+        // the day before: the compressor starts at 23:00
+        let pending = Pending {
+            states: vec![
+                (T0 - 7200, compressor, Some(0)),
+                (T0 - 3600, compressor, Some(1)),
+                (T0 - 3600, mode, Some(1)),
+                (T0 + 1800, mode, Some(3)),
+                (T0 + 2100, mode, Some(1)),
+            ],
+            counters: vec![(T0 - 60, heat, 1000), (T0 - 60, electrical, 300)],
+            samples: [
+                vec![Bucket {
+                    t: T0,
+                    series: outside,
+                    acc: Acc {
+                        n: 2,
+                        min: 50,
+                        max: 70,
+                        sum: 120,
+                    },
+                }],
+                vec![],
+                vec![],
+            ],
+            ..Default::default()
+        };
+        db.flush(&pending, T0).unwrap();
+
+        // still in RAM: the compressor stops at 02:00, counters rise
+        let mut buffer = Buffer::default();
+        buffer.set_last_states([(compressor, Some(1))].into());
+        buffer.state(compressor, T0 + 7200, Some(0));
+        buffer.counter(heat, T0 + 7000, 1018);
+        buffer.counter(electrical, T0 + 7000, 305);
+
+        let ctx = Ctx {
+            conn: db.conn(),
+            buffer: &buffer,
+            catalog: &catalog,
+            retention: [14 * 86400, 365 * 86400, i64::MAX],
+            now: T0 + 86400,
+        };
+        let s = ctx.summary(T0, T0 + 86400).unwrap();
+        let c = s.compressor.unwrap();
+        assert_eq!((c.runtime, c.starts, c.running_since), (7200, 0, None));
+        assert_eq!(s.defrosts, Some(1));
+        assert_eq!(s.hot_water_cycles, Some(0));
+        assert_eq!(s.counters[HEAT], 18);
+        assert_eq!(s.counters[ELECTRICAL], 5);
+        assert_eq!(s.cop, Some(3.6));
+        assert_eq!(s.outside_temp.unwrap().avg, 6.0);
+        assert_eq!(s.backup_heater, None);
+    }
+
+    #[test]
+    fn tiers() {
+        let db = Db::open_in_memory().unwrap();
+        let catalog = Catalog::load().unwrap();
+        let buffer = Buffer::default();
+        let ctx = Ctx {
+            conn: db.conn(),
+            buffer: &buffer,
+            catalog: &catalog,
+            retention: [14 * 86400, 365 * 86400, i64::MAX],
+            now: T0,
+        };
+        assert_eq!(ctx.tier(T0 - 86400, T0), 0);
+        assert_eq!(ctx.tier(T0 - 7 * 86400, T0), 1);
+        assert_eq!(ctx.tier(T0 - 30 * 86400, T0), 2);
+        // 1 m buckets are gone after 14 days
+        assert_eq!(ctx.tier(T0 - 20 * 86400, T0 - 20 * 86400 + 3600), 1);
+    }
+}

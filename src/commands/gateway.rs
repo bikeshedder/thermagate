@@ -25,6 +25,7 @@ use crate::{
     catalog::{Catalog, param::Param as CatalogParam},
     commands::migrate_hass,
     config::Config,
+    history::{self, Recorder, Source},
     model::value::Value,
     mqtt::{self, Publisher},
     web::{ParamInfo, ParamUpdate, run_server},
@@ -113,6 +114,8 @@ struct Write {
     device: Device,
     param: u16,
     data: [u8; 2],
+    /// Who asked for it, for the history
+    source: Source,
     done: oneshot::Sender<Result<(), WriteError>>,
 }
 
@@ -127,6 +130,8 @@ pub struct Params {
     writes_tx: mpsc::UnboundedSender<Write>,
     /// How long a device gets to take a written value
     write_settle: Duration,
+    /// Keeps the values and changes in the history
+    pub recorder: Recorder,
 }
 
 impl Params {
@@ -181,12 +186,13 @@ impl Params {
 
     /// Writes `value` (as text: `21.5`, an enum's code, `06:00-22:00`) to
     /// `param` of `device`, then reads it back: done once the device reports
-    /// the new value.
+    /// the new value. `source` is who asked, for the history.
     pub async fn write(
         &self,
         device: Device,
         param: &CatalogParam,
         value: &str,
+        source: Source,
     ) -> Result<(), WriteError> {
         if !param.write {
             return Err(WriteError::NotWritable);
@@ -198,6 +204,7 @@ impl Params {
                 device,
                 param: param.id,
                 data,
+                source,
                 done,
             })
             .map_err(|_| WriteError::Shutdown)?;
@@ -275,6 +282,13 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     let (params_tx, _) = broadcast::channel(100); // FIXME size?
     let (reads_tx, reads_rx) = mpsc::unbounded_channel();
     let (writes_tx, writes_rx) = mpsc::unbounded_channel();
+    let (recorder, history) = if config.history.enabled {
+        info!("Keeping the history in {}", config.history.path.display());
+        let (recorder, history) = history::start(&config, catalog.clone())?;
+        (recorder, Some(history))
+    } else {
+        (Recorder::disabled(), None)
+    };
     let params: Params = Params {
         values: Arc::new(Mutex::new(HashMap::new())),
         tx: params_tx,
@@ -283,6 +297,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         max_age: config.query.max_age,
         writes_tx,
         write_settle: config.query.write_settle,
+        recorder: recorder.clone(),
     };
     info!(
         "Publishing {} params to the MQTT broker at {}:{}",
@@ -332,8 +347,62 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         queries_tx,
     ));
     tokio::spawn(scanner.clone().start());
-    run_server(&config.http, catalog.clone(), params, can, scanner).await;
+    if history.is_some() {
+        tokio::spawn(read_device_months(params.clone(), catalog.clone()));
+    }
+    tokio::select! {
+        () = run_server(&config.http, catalog.clone(), params, can, scanner, history) => {}
+        () = shutdown_signal() => info!("Shutting down"),
+    }
+    recorder.shutdown().await;
     Ok(())
+}
+
+/// Waits for SIGTERM or Ctrl-C.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
+}
+
+/// How long after the start the heat pump's monthly statistics are read
+const DEVICE_MONTHS_DELAY: Duration = Duration::from_secs(60);
+/// How often they are read again
+const DEVICE_MONTHS_INTERVAL: Duration = Duration::from_secs(86400);
+
+/// Reads the heat pump's monthly statistics once a day, so the history
+/// keeps them beyond the 12 months the heat pump has.
+async fn read_device_months(params: Params, catalog: Arc<Catalog>) {
+    let words: Vec<&CatalogParam> = catalog
+        .params
+        .iter()
+        .filter(|p| p.read && history::months::parse(&p.name).is_some())
+        .collect();
+    sleep(DEVICE_MONTHS_DELAY).await;
+    loop {
+        debug!("Reading the monthly statistics");
+        params
+            .read(words.iter().map(|p| (history::months::DEVICE, *p)))
+            .await;
+        sleep(DEVICE_MONTHS_INTERVAL).await;
+    }
 }
 
 /// The configured params of a device.
@@ -509,7 +578,10 @@ async fn write_commands(
             let Some(param) = catalog.param_by_id(command.param) else {
                 return;
             };
-            if let Err(e) = params.write(command.device, param, &command.value).await {
+            if let Err(e) = params
+                .write(command.device, param, &command.value, Source::HomeAssistant)
+                .await
+            {
                 warn!(
                     "Can't write {:?} to {}/{}: {e}",
                     command.value, command.device, param.name
@@ -579,6 +651,10 @@ async fn write_param(
         "Setting {}/{} to {:02x} {:02x}",
         write.device, param.name, write.data[0], write.data[1]
     );
+    // the value read back is this write's
+    params
+        .recorder
+        .attribute(write.device, param.id, write.source);
     can.send(Message {
         sender: Device::TG,
         receiver: write.device,
@@ -640,6 +716,9 @@ async fn recv_params(
                 }
             }
             MessageType::Response => {
+                params
+                    .recorder
+                    .record(message.sender, param.id, message.data);
                 let received = Param::Value(value.clone(), SystemTime::now());
                 params
                     .values
@@ -663,6 +742,9 @@ async fn recv_params(
             }
             // someone else changed a value: read what the device took
             MessageType::Set if message.sender != Device::TG => {
+                params
+                    .recorder
+                    .attribute(message.receiver, param.id, Source::Bus);
                 params.reread(message.receiver, catalog.clone(), param.id);
             }
             // Ignore other message types
@@ -711,6 +793,7 @@ mod tests {
             max_age,
             writes_tx,
             write_settle: Duration::ZERO,
+            recorder: Recorder::disabled(),
         };
         (params, reads_rx, writes_rx)
     }
@@ -721,12 +804,12 @@ mod tests {
         let (params, _reads, mut writes) = params_with_writes(Duration::from_secs(60));
         let outside = catalog.param_by_name("outside_temp").unwrap();
         assert_eq!(
-            params.write(Device::HG1, outside, "10").await,
+            params.write(Device::HG1, outside, "10", Source::Web).await,
             Err(WriteError::NotWritable)
         );
         let feed = catalog.param_by_name("max_feed_temp").unwrap();
         assert_eq!(
-            params.write(Device::HC1, feed, "25.5").await,
+            params.write(Device::HC1, feed, "25.5", Source::Web).await,
             Err(WriteError::Encode(EncodeError::NotAStep))
         );
         assert!(writes.try_recv().is_err());
@@ -737,7 +820,7 @@ mod tests {
             async move {
                 let catalog = Catalog::load().unwrap();
                 let feed = catalog.param_by_name("max_feed_temp").unwrap();
-                params.write(Device::HC1, feed, "26").await
+                params.write(Device::HC1, feed, "26", Source::Web).await
             }
         });
         let write = writes.recv().await.unwrap();
@@ -757,7 +840,10 @@ mod tests {
             .await
             .entry(Device::HC1.key())
             .or_default()
-            .insert(feed.name, Param::Value(feed.decode([0x01, 0x04]), SystemTime::now()));
+            .insert(
+                feed.name,
+                Param::Value(feed.decode([0x01, 0x04]), SystemTime::now()),
+            );
         params
             .reads
             .lock()
@@ -771,6 +857,7 @@ mod tests {
             device: Device::HC1,
             param: feed.id,
             data: [0x01, 0x04],
+            source: Source::Web,
             done,
         };
         let timeout = Duration::from_millis(10);

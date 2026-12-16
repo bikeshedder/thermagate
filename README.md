@@ -54,6 +54,7 @@ device = "HG1"          # device on the CAN bus
 param = "outside_temp"  # param name, see data/params.csv
 interval = 60           # query interval in seconds; 0: never query, only publish values seen on the bus
 publish = true          # publish to MQTT and Home Assistant (default)
+record = true           # keep its statistics in the history (default)
 ```
 
 A `[[params]]` list in your `config.toml` replaces the default one completely.
@@ -77,6 +78,45 @@ Device and param names are lowercase. Values are plain payloads (`5.3`, `true`, 
 Params the catalog marks writable (the `write` column of `data/params.csv`) can be changed from the web interface (the pen on a param's card) and, if they are published, from Home Assistant and the command topic. thermagate checks the value against the param's range and steps, sends it to the device and reads it back after `[query] write_settle` (default 0.5 s): the value then shown is what the device holds. A value the device already holds isn't written again.
 
 Write sparingly. The devices keep their settings in memory that wears with every write, so don't let an automation change a setting every few minutes.
+
+## History
+
+thermagate keeps a history in an SQLite database (`[history] path`, default `thermagate.db` in the working directory):
+
+- **Settings changes**: every change of a writable param, with the old and the new value and who made it: the web interface, Home Assistant, another device on the bus (the RoCon's control panel), or `detected` (changed while nobody was watching, e.g. while thermagate wasn't running).
+- **Statistics** of the recorded `[[params]]`: min, average and max per minute (kept 14 days), per 5 minutes (kept a year) and per hour (kept forever) of measurements; the transitions of states (`mode`, `status_compressor`); the values of counters (energy, run times).
+- **Derived values**, recorded like measurements: `delta_t` (supply − return, while water flows), `heat_power` (volume flow × delta T), `feed_deviation` (supply − target while heating), `hc2_feed_deviation` (mixer circuit). Their inputs must be queried, else they are skipped with a warning.
+- **The heat pump's monthly statistics**, read once a day, so they are kept beyond its 12 months.
+
+```toml
+[history]
+enabled = true
+path = "/var/lib/thermagate/thermagate.db"
+flush_interval = 900   # seconds; a power cut loses at most this much
+max_skew = 20          # seconds the samples of a derived value may be apart
+timezone = "Europe/Berlin"  # of days and months; default: the system's
+retention_1m = 14      # days
+retention_5m = 365     # days
+```
+
+The web API serves it (times in unix seconds; `from` and `to` default to the last 24 hours):
+
+| Route | Returns |
+|---|---|
+| `GET /api/v1/history/series?device=hg1&param=outside_temp,return_flow_temp` | `[t, avg, min, max]` per bucket; `device=derived` for the derived values; `step=60\|300\|3600` picks the bucket length |
+| `GET /api/v1/history/states?device=hg1&param=mode` | the state at `from` and each change |
+| `GET /api/v1/history/summary` | compressor run time, starts and current run, defrosts, hot water cycles, counter deltas, COP, backup heater and estimated heat (kWh), outside temperature, delta T |
+| `GET /api/v1/history/daily` | the same per local day |
+| `GET /api/v1/history/months` | the heat pump's monthly statistics |
+| `GET /api/v1/settings_log?device=hc1&param=max_feed_temp` | settings changes, newest first |
+
+### SD cards
+
+The history is made to run for years from a Raspberry Pi's SD card. Samples are collected in RAM and written in one transaction per `flush_interval` (15 minutes): with the default params that is less than 10 MB a day, including SQLite's write-ahead log. On a clean shutdown (SIGTERM, Ctrl-C) everything is written. Some tips:
+
+- Put the database on a disk that is mounted with `noatime`, e.g. `/var/lib/thermagate`, or on a USB SSD.
+- The system's logging writes more than thermagate: make the journal volatile (`Storage=volatile` in `/etc/systemd/journald.conf`) or limit it, and keep `[log] level = "info"`.
+- Without a real-time clock the Pi starts with an old time: nothing is recorded until the clock is past 2026-01-01.
 
 ## Home Assistant
 

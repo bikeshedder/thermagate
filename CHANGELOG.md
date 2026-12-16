@@ -48,8 +48,23 @@ history: see "Upgrading from thermagate 0.2" in the README.
   younger than `[query] max_age` (default 60 s).
 - CAN monitor: filters by sender, receiver, type and parameter apply to the
   recorded messages, and it keeps the last 2000.
+- Default config: `mode` and `status_compressor` are queried every 10 s, so
+  short defrosts and compressor starts are counted.
+- thermagate stops cleanly on SIGTERM and Ctrl-C.
 
 ### Added
+
+- A history in SQLite (`[history]`): every settings change with its old and
+  new value and who made it (web, Home Assistant, the RoCon, or detected),
+  and statistics of the recorded params: min/avg/max per minute (14 days),
+  5 minutes (a year) and hour (forever), state transitions and counters.
+  Derived values (delta T, heat output, deviation from the supply target)
+  get statistics of their own. The heat pump's monthly statistics are kept
+  beyond its 12 months. Samples are collected in RAM and written every
+  15 minutes, which spares SD cards. `record = false` in `[[params]]` leaves
+  a param out. The web API serves series, transitions, daily summaries
+  (compressor starts and run time, defrosts, hot water cycles, energy, COP)
+  and the settings log below `/api/v1/history` and `/api/v1/settings_log`.
 
 - The web interface shows how old each value is ("3 minutes ago"), on the
   param cards and as a column of the parameters table. The gateway sends

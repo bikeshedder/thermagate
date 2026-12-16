@@ -5,6 +5,7 @@ pub mod can;
 pub mod catalog;
 pub mod commands;
 pub mod config;
+pub mod history;
 pub mod model;
 pub mod mqtt;
 pub mod utils;

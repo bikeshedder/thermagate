@@ -1,4 +1,9 @@
-use std::{collections::HashSet, net::SocketAddr, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use figment::{
     Figment,
@@ -25,6 +30,7 @@ pub struct Config {
     #[serde(default)]
     pub home_assistant: HomeAssistantConfig,
     pub query: QueryConfig,
+    pub history: HistoryConfig,
     #[serde(default)]
     pub params: Vec<ParamConfig>,
 }
@@ -54,6 +60,16 @@ impl Config {
             .merge(Toml::string(toml))
             .extract()
             .map_err(|e| ConfigError::Invalid(Box::new(e)))
+    }
+
+    /// Checks the config against the catalog and the system: see
+    /// `check_params`; the history's time zone must exist.
+    pub fn check(&self, catalog: &Catalog) -> Result<(), ConfigError> {
+        self.check_params(catalog)?;
+        self.history
+            .time_zone()
+            .map_err(|e| ConfigError::TimeZone(Box::new(e)))?;
+        Ok(())
     }
 
     /// Checks the params against the catalog: they must exist and be
@@ -221,6 +237,40 @@ fn default_write_settle() -> Duration {
     Duration::from_millis(500)
 }
 
+/// The built-in history: settings changes and statistics, in SQLite.
+#[serde_as]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryConfig {
+    pub enabled: bool,
+    /// The database file
+    pub path: PathBuf,
+    /// How often what is collected in RAM is written. A power cut loses at
+    /// most this much; longer intervals spare the SD card.
+    #[serde_as(as = "DurationSecondsWithFrac")]
+    pub flush_interval: Duration,
+    /// How far apart the samples of a derived value (delta T) may be.
+    #[serde_as(as = "DurationSecondsWithFrac")]
+    pub max_skew: Duration,
+    /// The time zone of days and months (`Europe/Berlin`); default: the
+    /// system's.
+    #[serde(default)]
+    pub timezone: Option<String>,
+    /// Days to keep the 1-minute statistics
+    pub retention_1m: u32,
+    /// Days to keep the 5-minute statistics (hourly ones are kept forever)
+    pub retention_5m: u32,
+}
+
+impl HistoryConfig {
+    pub fn time_zone(&self) -> Result<jiff::tz::TimeZone, jiff::Error> {
+        match &self.timezone {
+            Some(name) => jiff::tz::TimeZone::get(name),
+            None => Ok(jiff::tz::TimeZone::system()),
+        }
+    }
+}
+
 /// A param to publish and query.
 #[serde_as]
 #[derive(Debug, Clone, Deserialize)]
@@ -235,6 +285,9 @@ pub struct ParamConfig {
     /// Publish to MQTT and Home Assistant. Default: `true`.
     #[serde(default = "yes")]
     pub publish: bool,
+    /// Keep its statistics in the history. Default: `true`.
+    #[serde(default = "yes")]
+    pub record: bool,
 }
 
 impl ParamConfig {
@@ -263,6 +316,8 @@ pub enum ConfigError {
     UnknownParam(String),
     #[error("Param {1} of device {0} is configured twice")]
     DuplicateParam(String, String),
+    #[error("Unknown time zone in [history] timezone: {0}")]
+    TimeZone(#[source] Box<jiff::Error>),
 }
 
 #[cfg(test)]
@@ -280,7 +335,29 @@ mod tests {
         assert!(config.home_assistant.enabled);
         assert_eq!(config.params.len(), 49);
         assert!(config.params.iter().all(|p| p.publish));
-        config.check_params(&Catalog::load().unwrap()).unwrap();
+        config.check(&Catalog::load().unwrap()).unwrap();
+        assert!(config.history.enabled);
+        assert_eq!(config.history.flush_interval, Duration::from_secs(900));
+        assert_eq!(config.history.retention_1m, 14);
+        assert_eq!(config.history.retention_5m, 365);
+        let unrecorded: Vec<&str> = config
+            .params
+            .iter()
+            .filter(|p| !p.record)
+            .map(|p| p.param.as_str())
+            .collect();
+        assert_eq!(
+            unrecorded,
+            [
+                "v",
+                "t_r",
+                "t_dhw",
+                "mixer_info_1",
+                "mixer_info_2",
+                "mixer_info_3",
+                "mixer_info_4"
+            ]
+        );
     }
 
     #[test]
@@ -328,6 +405,18 @@ mod tests {
         assert!(matches!(
             config.check_params(&catalog),
             Err(ConfigError::DuplicateParam(..))
+        ));
+    }
+
+    #[test]
+    fn history_time_zone() {
+        let catalog = Catalog::load().unwrap();
+        let config = load("[history]\ntimezone = \"Europe/Berlin\"\n").unwrap();
+        config.check(&catalog).unwrap();
+        let config = load("[history]\ntimezone = \"Mars/Olympus\"\n").unwrap();
+        assert!(matches!(
+            config.check(&catalog),
+            Err(ConfigError::TimeZone(_))
         ));
     }
 

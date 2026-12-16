@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Query, State},
     http::{StatusCode, Uri, header},
     response::{Html, IntoResponse, Sse, sse},
     routing::get,
@@ -30,6 +30,7 @@ use crate::{
     catalog::{Catalog, pages::Page, param::Param as CatalogParam},
     commands::gateway::{Params, WriteError},
     config::HttpConfig,
+    history::{History, HistoryError, Source, unix_now},
     model::value::Value,
     utils::warn_if_err,
 };
@@ -44,6 +45,7 @@ struct AppState {
     pub params: Params,
     pub can: Arc<CanDriver>,
     pub scanner: Arc<BusScanner>,
+    pub history: Option<History>,
 }
 
 pub async fn run_server(
@@ -52,6 +54,7 @@ pub async fn run_server(
     params_data: Params,
     can: Arc<CanDriver>,
     scanner: Arc<BusScanner>,
+    history: Option<History>,
 ) {
     let (io_svc, io) = SocketIo::new_svc();
     io.ns("/", {
@@ -84,7 +87,9 @@ pub async fn run_server(
                         catalog.param_by_name(&request.param),
                     ) {
                         (Ok(device), Some(param)) => {
-                            params_data.write(device, param, &request.value).await
+                            params_data
+                                .write(device, param, &request.value, Source::Web)
+                                .await
                         }
                         _ => Err(WriteError::NotWritable),
                     };
@@ -107,11 +112,18 @@ pub async fn run_server(
         .route("/api/v1/params", get(params))
         .route("/api/v1/can_monitor", get(can_monitor))
         .route("/api/v1/bus_scan", get(get_bus_scan).post(post_bus_scan))
+        .route("/api/v1/history/series", get(history_series))
+        .route("/api/v1/history/states", get(history_states))
+        .route("/api/v1/history/summary", get(history_summary))
+        .route("/api/v1/history/daily", get(history_daily))
+        .route("/api/v1/history/months", get(history_months))
+        .route("/api/v1/settings_log", get(settings_log))
         .with_state(AppState {
             catalog: catalog.clone(),
             can: can.clone(),
             params: params_data,
             scanner,
+            history,
         })
         .route_service("/socket.io/", io_svc)
         .layer(CorsLayer::permissive())
@@ -313,5 +325,171 @@ async fn post_bus_scan(state: State<AppState>) -> impl IntoResponse {
         Err(e @ ScanError::Shutdown) => {
             (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
         }
+    }
+}
+
+/// A time range in unix seconds; default: the last 24 hours
+#[derive(Debug, Deserialize)]
+struct Range {
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+impl Range {
+    fn get(&self) -> (i64, i64) {
+        range(self.from, self.to)
+    }
+}
+
+/// `from` and `to` in unix seconds; default: the last 24 hours
+fn range(from: Option<i64>, to: Option<i64>) -> (i64, i64) {
+    let to = to.unwrap_or_else(unix_now);
+    (from.unwrap_or(to - 86400), to)
+}
+
+// `from` and `to` aren't a flattened `Range` in the queries below: serde's
+// flatten turns the numbers of a query string into strings.
+
+#[derive(Debug, Deserialize)]
+struct SeriesQuery {
+    device: String,
+    /// Comma-separated
+    param: String,
+    /// Bucket length: 60, 300 or 3600; default: picked by the range
+    step: Option<i64>,
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StatesQuery {
+    device: String,
+    param: String,
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SettingsLogQuery {
+    device: Option<String>,
+    param: Option<String>,
+    /// Default: 1000
+    limit: Option<u32>,
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+/// The reply of the history's routes while it is disabled
+fn history_disabled() -> axum::response::Response {
+    (StatusCode::NOT_FOUND, "The history is disabled").into_response()
+}
+
+/// The result of a history query as JSON
+fn history_reply<T: Serialize>(result: Result<T, HistoryError>) -> axum::response::Response {
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(e) => {
+            warn!("History query failed: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
+}
+
+/// `?device=hg1&param=outside_temp,return_flow_temp&from=…&to=…` (device
+/// `derived` for `delta_t`, `heat_power`, …)
+async fn history_series(state: State<AppState>, query: Query<SeriesQuery>) -> impl IntoResponse {
+    let Some(history) = &state.history else {
+        return history_disabled();
+    };
+    let (from, to) = range(query.from, query.to);
+    let params = query
+        .param
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    history_reply(
+        history
+            .series(query.device.clone(), params, from, to, query.step)
+            .await,
+    )
+}
+
+/// `?device=hg1&param=mode&from=…&to=…`
+async fn history_states(state: State<AppState>, query: Query<StatesQuery>) -> impl IntoResponse {
+    let Some(history) = &state.history else {
+        return history_disabled();
+    };
+    let (from, to) = range(query.from, query.to);
+    match history
+        .states(query.device.clone(), query.param.clone(), from, to)
+        .await
+    {
+        Ok(None) => (StatusCode::NOT_FOUND, "Unknown param").into_response(),
+        result => history_reply(result),
+    }
+}
+
+async fn history_summary(state: State<AppState>, query: Query<Range>) -> impl IntoResponse {
+    let Some(history) = &state.history else {
+        return history_disabled();
+    };
+    let (from, to) = query.get();
+    history_reply(history.summary(from, to).await)
+}
+
+async fn history_daily(state: State<AppState>, query: Query<Range>) -> impl IntoResponse {
+    let Some(history) = &state.history else {
+        return history_disabled();
+    };
+    let (from, to) = query.get();
+    history_reply(history.daily(from, to).await)
+}
+
+async fn history_months(state: State<AppState>) -> impl IntoResponse {
+    let Some(history) = &state.history else {
+        return history_disabled();
+    };
+    history_reply(history.months().await)
+}
+
+/// `?from=…&to=…&device=hc1&param=max_feed_temp&limit=100`, newest first
+async fn settings_log(state: State<AppState>, query: Query<SettingsLogQuery>) -> impl IntoResponse {
+    let Some(history) = &state.history else {
+        return history_disabled();
+    };
+    let (from, to) = range(query.from, query.to);
+    history_reply(
+        history
+            .settings_log(
+                from,
+                to,
+                query.device.clone(),
+                query.param.clone(),
+                query.limit.unwrap_or(1000),
+            )
+            .await,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query<T: serde::de::DeserializeOwned>(uri: &str) -> T {
+        Query::<T>::try_from_uri(&uri.parse().unwrap()).unwrap().0
+    }
+
+    #[test]
+    fn history_queries() {
+        let q: SeriesQuery = query("/?device=hg1&param=a,b&from=1797446995&step=60");
+        assert_eq!((q.from, q.to, q.step), (Some(1797446995), None, Some(60)));
+        let q: StatesQuery = query("/?device=hg1&param=mode&from=1&to=2");
+        assert_eq!(range(q.from, q.to), (1, 2));
+        let q: SettingsLogQuery = query("/?limit=5&to=100");
+        assert_eq!((q.limit, range(q.from, q.to)), (Some(5), (100 - 86400, 100)));
+        let q: Range = query("/?from=7");
+        assert_eq!(q.from, Some(7));
     }
 }
