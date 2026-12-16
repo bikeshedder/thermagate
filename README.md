@@ -68,8 +68,15 @@ All topics start with the device ID from `[device] id` (default: `thermagate`):
 |---|---|
 | `thermagate/availability` | `online` or `offline` |
 | `thermagate/state/<device>/<param>` | the value, e.g. `thermagate/state/hg1/outside_temp` |
+| `thermagate/command/<device>/<param>` | a new value for a writable param, e.g. `thermagate/command/hc1/max_feed_temp` ← `45` |
 
 Device and param names are lowercase. Values are plain payloads (`5.3`, `true`, `Standby`), all retained. An empty payload means the value is unknown.
+
+## Writing params
+
+Params the catalog marks writable (the `write` column of `data/params.csv`) can be changed from the web interface (the pen on a param's card) and, if they are published, from Home Assistant and the command topic. thermagate checks the value against the param's range and steps, sends it to the device and reads it back after `[query] write_settle` (default 0.5 s): the value then shown is what the device holds. A value the device already holds isn't written again.
+
+Write sparingly. The devices keep their settings in memory that wears with every write, so don't let an automation change a setting every few minutes.
 
 ## Home Assistant
 
@@ -82,6 +89,8 @@ discovery_prefix = "homeassistant"
 status_topic = "homeassistant/status"
 entity_id_prefix = "thermagate"  # default: [device] id
 ```
+
+Writable params become controls: a number (with the param's range and steps), a select, a switch, or a text for switching times (`06:00 - 22:00`, empty: not used); read-only params are sensors.
 
 Home Assistant identifies the devices by their CAN address and the entities by their param ID, so a renamed param keeps its entity and history.
 

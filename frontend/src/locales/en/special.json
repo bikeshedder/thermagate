@@ -1,0 +1,11 @@
+{
+  "party": "Party",
+  "absent": "Absent",
+  "partyAbout": "Extends the heating time or starts it early: the rooms are heated to room temperature target 1 ({$temperature}). Hot water isn't affected.",
+  "absentAbout": "Holds the rooms at the absence temperature ({$temperature}) for a while. Hot water isn't affected.",
+  "duration": "Duration",
+  "start": "Start",
+  "end": "End now",
+  "active": "Active – {$duration} h",
+  "notWritten": "Not written"
+}

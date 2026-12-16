@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { createContext, createStore, onCleanup, useContext } from "solid-js";
+import { createContext, createStore, onCleanup, reconcile, useContext } from "solid-js";
 import { type ParamValue, ParamMessage, ParamsMessage } from "../schema";
 import { useSocket } from "./socket";
 
@@ -20,8 +20,9 @@ export function ParamStateProvider(props: { children: JSX.Element }) {
       console.warn("Unsupported params message:", raw, res.error);
       return;
     }
+    // merged into what's there (a reconnect): only the values that moved notify their readers
     setState((draft) => {
-      draft.devices = res.data;
+      reconcile(res.data, "id")(draft.devices);
     });
   };
   const onParam = (raw: unknown) => {
@@ -33,8 +34,13 @@ export function ParamStateProvider(props: { children: JSX.Element }) {
     const { device, param, value } = res.data;
     // the backend sends the canonical lower-case device key
     if (!device.name || device.name === "other") return;
+    const name = param.name || `Other(${param.id})`;
     setState((draft) => {
-      (draft.devices[device.name!] ??= {})[param.name || `Other(${param.id})`] = value;
+      const values = (draft.devices[device.name!] ??= {});
+      const old = values[name];
+      // a value read again: merged, so a new `at` with the same value notifies only the age's readers
+      if (typeof old === "object" && typeof value === "object") reconcile(value, "id")(old);
+      else values[name] = value;
     });
   };
   socket.on("params", onParams);

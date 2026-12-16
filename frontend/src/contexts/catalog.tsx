@@ -14,6 +14,8 @@ type NumberType = {
   unit: Unit | null;
   min: number | null;
   max: number | null;
+  /** The steps a value goes in (from min) */
+  step: number | null;
 };
 
 type EnumType = {
@@ -47,6 +49,7 @@ export type CatalogParam = {
           scale: number;
           min: string | null;
           max: string | null;
+          step: string | null;
         };
       }
     | { Enum8: EnumType }

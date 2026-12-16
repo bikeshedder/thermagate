@@ -1,7 +1,7 @@
-import { Badge, Icon, Spinner, useI18n, useLocale } from "@kiesel-ui/kiesel";
+import { Badge, Icon, Spinner, Text, Time as Moment, useI18n, useLocale } from "@kiesel-ui/kiesel";
 import { Ban as BanIcon, CircleHelp as CircleHelpIcon, TimerOff as TimerOffIcon } from "lucide";
 import type { JSX } from "@solidjs/web";
-import { Match, Switch } from "solid-js";
+import { Match, Show, Switch } from "solid-js";
 import { type CatalogParam, type Unit, localized, unitOf, variantsOf } from "../contexts/catalog";
 import { t } from "../i18n";
 import type { ParamValue as ParamValueType, Time, Value } from "../schema";
@@ -21,7 +21,44 @@ const UNIT = {
   s: "units.seconds",
 } as const satisfies Record<Unit, string>;
 
+/** A unit's symbol in the interface language ("°C", "min") */
+export function unitSymbol(unit: Unit): string {
+  return t(UNIT[unit], { value: "" }).trim();
+}
+
+/**
+ * A value as the gateway takes it to write: `true`, `21.5`, an enum's code,
+ * `06:15`, `06:00-22:00` – undefined where there is none to start from.
+ */
+export function writeText(value: Value | undefined, param: CatalogParam): string | undefined {
+  if (!value) return undefined;
+  if ("Bool" in value) return value.Bool === null ? undefined : String(value.Bool);
+  if ("I8" in value) return String(value.I8);
+  if ("I16" in value) return String(value.I16);
+  if ("U16" in value) return String(value.U16);
+  if ("Dec" in value) return value.Dec;
+  if ("Enum8" in value || "Enum16" in value) {
+    const [raw, code] = "Enum8" in value ? value.Enum8 : value.Enum16;
+    return code ?? variantsOf(param).find((v) => v.value === raw)?.code;
+  }
+  if ("Time" in value) return clock(value.Time);
+  if ("TimeRange" in value) return `${clock(value.TimeRange.start)}-${clock(value.TimeRange.end)}`;
+  return undefined;
+}
+
 const clock = (time: Time) => `${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}`;
+
+/** A number with its unit as text, the way ValueView writes it – undefined for a value that is no number (or none) */
+export function useNumberText(): (value: Value | undefined, param?: CatalogParam) => string | undefined {
+  const locale = useLocale();
+  return (value, param) => {
+    if (value === null || value === undefined) return undefined;
+    const n = "I8" in value ? value.I8 : "I16" in value ? value.I16 : "U16" in value ? value.U16 : "I32" in value ? value.I32 : "Dec" in value ? value.Dec : undefined;
+    if (n === undefined || n === null) return undefined;
+    const unit = unitOf(param);
+    return unit ? t(UNIT[unit], { value: locale.number(n) }) : locale.number(n);
+  };
+}
 
 /**
  * A value as the bus carries it, written for people: numbers in the
@@ -84,5 +121,19 @@ export function ParamValue(props: { value: ParamValueType | undefined; param?: C
         <Icon icon={TimerOffIcon} tone="warning" label={t("value.noAnswer")} tip={t("value.noAnswerHint")} />
       </Match>
     </Switch>
+  );
+}
+
+/** How long ago the gateway got a param's value – "3 minutes ago", kept up to date; nothing before there is one */
+export function ValueAge(props: { value: ParamValueType | undefined }): JSX.Element {
+  const at = () => (typeof props.value === "object" ? props.value.at : undefined);
+  return (
+    <Show when={at()}>
+      {(received) => (
+        <Text tone="muted">
+          <Moment value={received()} />
+        </Text>
+      )}
+    </Show>
   );
 }

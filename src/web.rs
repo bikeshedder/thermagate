@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use socketcan::EmbeddedFrame;
 use socketioxide::{
     SocketIo,
-    extract::{Data, SocketRef},
+    extract::{AckSender, Data, SocketRef},
 };
 use tokio::sync::{broadcast, watch};
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};
@@ -28,7 +28,7 @@ use crate::{
         message::MessageType,
     },
     catalog::{Catalog, pages::Page, param::Param as CatalogParam},
-    commands::gateway::Params,
+    commands::gateway::{Params, WriteError},
     config::HttpConfig,
     model::value::Value,
     utils::warn_if_err,
@@ -65,14 +65,34 @@ pub async fn run_server(
                     warn!("socket.emit failed for params: {}", e);
                 }
             }
-            socket.on(
-                "read",
+            socket.on("read", {
+                let params_data = params_data.clone();
+                let catalog = catalog.clone();
                 move |Data::<ReadRequest>(request)| async move {
                     let requested = request.params.iter().filter_map(|p| {
                         let device = p.device.parse::<can::device::Device>().ok()?;
                         Some((device, catalog.param_by_name(&p.param)?))
                     });
                     params_data.read(requested).await;
+                }
+            });
+            socket.on(
+                "write",
+                move |Data::<WriteRequest>(request), ack: AckSender| async move {
+                    let result = match (
+                        request.device.parse::<can::device::Device>(),
+                        catalog.param_by_name(&request.param),
+                    ) {
+                        (Ok(device), Some(param)) => {
+                            params_data.write(device, param, &request.value).await
+                        }
+                        _ => Err(WriteError::NotWritable),
+                    };
+                    let reply = match result {
+                        Ok(()) => WriteReply::Ok,
+                        Err(e) => WriteReply::Error(e.code()),
+                    };
+                    let _ = ack.send(&reply);
                 },
             );
         }
@@ -111,6 +131,22 @@ struct ReadRequest {
 struct ReadParam {
     device: String,
     param: String,
+}
+
+/// A value to write, as the param takes it as text
+#[derive(Debug, Deserialize)]
+struct WriteRequest {
+    device: String,
+    param: String,
+    value: String,
+}
+
+/// The outcome of a write: `"ok"` or `{"error": "<code>"}`
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum WriteReply {
+    Ok,
+    Error(&'static str),
 }
 
 const ASSET_EXTENSIONS: &[&str] = &["css", "jpg", "js", "png", "webmanifest", "woff2"];

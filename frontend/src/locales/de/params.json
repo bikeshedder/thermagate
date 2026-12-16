@@ -4,6 +4,7 @@
   "search": "Parameter suchen…",
   "device": "Gerät",
   "name": "Parameter",
+  "age": "Aktualisiert",
   "value": "Wert",
   "waiting.title": "Noch keine Werte",
   "waiting.description": "Das Gateway sendet seine Werte, sobald es verbunden ist.",

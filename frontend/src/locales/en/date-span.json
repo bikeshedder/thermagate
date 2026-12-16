@@ -1,0 +1,9 @@
+{
+  "holiday": "Holiday",
+  "publicHoliday": "Public holiday",
+  "holidayAbout": "During these days the rooms are held at the absence temperature all day. It doesn't start on a day the operating mode is Standby.",
+  "publicHolidayAbout": "During these days the controller runs the Sunday settings of Heating circuit auto. 1 and Hot water auto. 1.",
+  "span": "{$start} to {$end}",
+  "none": "Not set",
+  "saveFailed": "The days weren't saved"
+}

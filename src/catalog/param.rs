@@ -60,6 +60,8 @@ pub struct I8Param {
     pub unit: Option<Unit>,
     pub min: Option<i8>,
     pub max: Option<i8>,
+    /// The steps a value goes in (from `min`)
+    pub step: Option<i8>,
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +70,8 @@ pub struct I16Param {
     pub unit: Option<Unit>,
     pub min: Option<i16>,
     pub max: Option<i16>,
+    /// The steps a value goes in (from `min`)
+    pub step: Option<i16>,
 }
 
 #[derive(Debug, Serialize)]
@@ -76,6 +80,8 @@ pub struct U16Param {
     pub unit: Option<Unit>,
     pub min: Option<u16>,
     pub max: Option<u16>,
+    /// The steps a value goes in (from `min`)
+    pub step: Option<u16>,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,6 +91,8 @@ pub struct DecParam {
     pub scale: u32,
     pub min: Option<Decimal>,
     pub max: Option<Decimal>,
+    /// The steps a value goes in (from `min`), e.g. 0.5
+    pub step: Option<Decimal>,
 }
 
 #[derive(Debug, Serialize)]

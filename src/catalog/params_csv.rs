@@ -6,7 +6,10 @@ use serde::{Deserialize, Deserializer, de};
 
 use crate::{
     catalog::param::{EnumParam, I8Param, I16Param, TimeParam, TimeRangeParam, U16Param},
-    model::{r#enum::EnumVariant, string::MultilingualString, unit::Unit},
+    model::{
+        r#enum::EnumVariant, string::MultilingualString, time::Time, time_range::TimeRange,
+        unit::Unit,
+    },
 };
 
 use super::{
@@ -50,6 +53,7 @@ struct ParamRow {
     device: Option<Device>,
     mixer_device: Option<Device>,
     values: String,
+    increment: String,
     default: String,
     #[serde(deserialize_with = "deserialize_bool")]
     read: bool,
@@ -77,6 +81,7 @@ pub fn read_params(reader: impl io::Read, enums: EnumsCsv) -> Result<Vec<Param>,
                 row.unit,
                 row.scale,
                 row.values.as_str(),
+                row.increment.as_str(),
                 row.default.as_str(),
                 &enums,
             )?,
@@ -93,6 +98,7 @@ fn type_from_parts(
     unit: Option<Unit>,
     scale: Option<u32>,
     values: &str,
+    increment: &str,
     default: &str,
     enums: &EnumsCsv,
 ) -> Result<ParamType, CatalogError> {
@@ -114,6 +120,7 @@ fn type_from_parts(
                     .unwrap_or_default(),
                 min,
                 max,
+                step: parse_opt_num(increment),
                 default: parse_opt_num(default),
             })
         }
@@ -124,6 +131,7 @@ fn type_from_parts(
                 unit,
                 min,
                 max,
+                step: parse_opt_num(increment),
                 default: parse_opt_num(default),
             })
         }
@@ -134,6 +142,7 @@ fn type_from_parts(
                 unit,
                 min,
                 max,
+                step: parse_opt_num(increment),
                 default: parse_opt_num(default),
             })
         }
@@ -144,6 +153,7 @@ fn type_from_parts(
                 unit,
                 min,
                 max,
+                step: parse_opt_num(increment),
                 default: parse_opt_num(default),
             })
         }
@@ -181,27 +191,14 @@ fn type_from_parts(
             assert_eq!(unit, None);
             assert_eq!(values, "");
             ParamType::TimeRange(TimeRangeParam {
-                default: None,
-                /*
-                default: match default {
-                    "" => None,
-                    x => Some(x.parse().unwrap()),
-                },
-                */
+                default: parse_time_range_default(default)?,
             })
         }
         TypeName::Time => {
             assert_eq!(unit, None);
             assert_eq!(values, "");
             ParamType::Time(TimeParam {
-                default: None,
-                // FIXME
-                /*
-                default: match default {
-                    "" => None,
-                    x => Some(x.parse().unwrap()),
-                },
-                 */
+                default: parse_time_default(default)?,
             })
         }
     })
@@ -210,6 +207,35 @@ fn type_from_parts(
 fn parse_id(s: &str) -> u16 {
     assert!(s.starts_with("0x"));
     u16::from_str_radix(&s[2..], 16).unwrap()
+}
+
+/// A time of day as the CSV writes it ("06:30"); empty is none
+fn parse_time_default(s: &str) -> Result<Option<Time>, CatalogError> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    parse_time(s).map(Some)
+}
+
+/// A time range as the CSV writes it ("06:00-22:00"); empty is none
+fn parse_time_range_default(s: &str) -> Result<Option<TimeRange>, CatalogError> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let invalid = || CatalogError::InvalidTimeDefault(s.to_owned());
+    let (start, end) = s.split_once('-').ok_or_else(invalid)?;
+    Ok(Some(TimeRange {
+        start: parse_time(start)?,
+        end: parse_time(end)?,
+    }))
+}
+
+fn parse_time(s: &str) -> Result<Time, CatalogError> {
+    let invalid = || CatalogError::InvalidTimeDefault(s.to_owned());
+    let (hour, minute) = s.trim().split_once(':').ok_or_else(invalid)?;
+    let hour = hour.parse().map_err(|_| invalid())?;
+    let minute = minute.parse().map_err(|_| invalid())?;
+    Time::new(hour, minute).ok_or_else(invalid)
 }
 
 fn parse_opt_num<T: Num>(s: &str) -> Option<T> {
@@ -321,5 +347,41 @@ mod tests {
         assert_eq!(param.decode([0xff, 0xff]), Some(Value::U16(65535)));
         // 0x8000 is used by the heat pump to signal a missing value
         assert_eq!(param.decode([0x80, 0x00]), None);
+    }
+
+    #[test]
+    fn time_defaults() {
+        use crate::catalog::param::ParamType;
+        use crate::model::{time::Time, time_range::TimeRange};
+
+        let catalog = Catalog::load().unwrap();
+        let range = |name: &str| match &catalog.param_by_name(name).unwrap().r#type {
+            ParamType::TimeRange(p) => p.default.clone(),
+            _ => panic!("{name} is no time range"),
+        };
+        assert_eq!(
+            range("hc_auto_1_mon_1"),
+            Some(TimeRange {
+                start: Time::new_const(6, 0),
+                end: Time::new_const(22, 0),
+            }),
+        );
+        // the factory's "unused" cycle
+        assert_eq!(
+            range("hc_auto_1_mon_2"),
+            Some(TimeRange {
+                start: Time::new_const(0, 0),
+                end: Time::new_const(0, 0),
+            }),
+        );
+        assert_eq!(range("hc_auto_1_mon_fri_1"), None);
+        match &catalog
+            .param_by_name("anti_legionella_time")
+            .unwrap()
+            .r#type
+        {
+            ParamType::Time(p) => assert_eq!(p.default, Some(Time::new_const(3, 30))),
+            _ => panic!("anti_legionella_time is no time"),
+        }
     }
 }

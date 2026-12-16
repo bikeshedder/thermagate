@@ -1,0 +1,14 @@
+{
+  "label": "Switching cycles",
+  "factory": "Factory settings",
+  "setpoints": "Setpoints",
+  "mode1": "the operating mode Automatic 1",
+  "mode2": "the operating mode Automatic 2",
+  "modesHotWater1": "the operating modes Automatic 1, Heating, Reduce and Summer",
+  "heatingHint": "Runs in {$mode}. Switching cycle 1 heats the rooms to {$t1}, cycle 2 to {$t2}, cycle 3 to {$t3}; outside the cycles to the reduced temperature ({$reduced}).",
+  "hotWaterHint": "Runs in {$mode}. Switching cycle 1 heats the hot water to {$t1}, cycle 2 to {$t2}, cycle 3 to {$t3}.",
+  "circulationHint": "The circulation pump runs during the switching cycles.",
+  "noAnswer": "The device didn't answer for every switching cycle.",
+  "saveFailed": ".input {$n :number} .match $n one {{One switching cycle wasn't saved}} * {{{$n} switching cycles weren't saved}}",
+  "failure": "{$cycle}: {$message}"
+}

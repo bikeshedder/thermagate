@@ -203,6 +203,10 @@ pub struct QueryConfig {
     #[serde(default = "default_max_age")]
     #[serde_as(as = "DurationSecondsWithFrac")]
     pub max_age: Duration,
+    /// How long a device gets to take a written value before it is read back.
+    #[serde(default = "default_write_settle")]
+    #[serde_as(as = "DurationSecondsWithFrac")]
+    pub write_settle: Duration,
 }
 
 fn default_timeout() -> Duration {
@@ -211,6 +215,10 @@ fn default_timeout() -> Duration {
 
 fn default_max_age() -> Duration {
     Duration::from_secs(60)
+}
+
+fn default_write_settle() -> Duration {
+    Duration::from_millis(500)
 }
 
 /// A param to publish and query.

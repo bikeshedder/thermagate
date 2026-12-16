@@ -41,6 +41,9 @@ timeout = 0.1
 # A page of the web UI reads its params again when their value is older than
 # this, in seconds.
 max_age = 60
+# How long a device gets to take a written value before thermagate reads it
+# back, in seconds.
+write_settle = 0.5
 
 # The params that are published to MQTT and announced to Home Assistant.
 #

@@ -133,17 +133,17 @@ function Nav(props: { current: string | undefined; pathname: string; collapsed?:
         </Loading>
       </SidebarSection>
       <Loading>
-        <For each={mixers()}>
+        <For each={mixers()} keyed={(m) => m.path}>
           {(mixer) => (
-            <SidebarSection title={t("app.nav.mixer", { n: mixerNumber(mixer.path) ?? 0 })}>
+            <SidebarSection title={t("app.nav.mixer", { n: mixerNumber(mixer().path) ?? 0 })}>
               <SidebarItem
                 label={t("app.nav.overview")}
                 icon={HouseIcon}
-                href={`/pages/${mixer.path}`}
-                active={props.current === mixer.path}
+                href={`/pages/${mixer().path}`}
+                active={props.current === mixer().path}
                 onClick={navigated}
               />
-              <SectionPages root={mixer.path} current={props.current} onNavigate={navigated} />
+              <SectionPages root={mixer().path} current={props.current} onNavigate={navigated} />
             </SidebarSection>
           )}
         </For>
@@ -169,26 +169,26 @@ function SectionPages(props: { root: string; current: string | undefined; onNavi
   const children = (path: string) =>
     catalog().pages.filter((page) => page.path !== "" && page.path !== path && parentPath(page.path) === path && sectionRoot(page.path) === props.root);
   return (
-    <For each={children(props.root)}>
+    <For each={children(props.root)} keyed={(a) => a.path}>
       {(area) => (
         <SidebarItem
-          label={pageName(area.path)}
-          icon={pageIcon(area.path)}
-          href={`/pages/${area.path}`}
-          active={props.current === area.path}
-          ancestor={props.current !== area.path && isWithin(props.current, area.path)}
-          expanded={isWithin(props.current, area.path)}
+          label={pageName(area().path)}
+          icon={pageIcon(area().path)}
+          href={`/pages/${area().path}`}
+          active={props.current === area().path}
+          ancestor={props.current !== area().path && isWithin(props.current, area().path)}
+          expanded={isWithin(props.current, area().path)}
           onClick={props.onNavigate}
         >
-          <For each={children(area.path)}>
+          <For each={children(area().path)} keyed={(p) => p.path}>
             {(page) => (
               <SidebarItem
                 nested
-                label={pageName(page.path)}
-                icon={pageIcon(page.path)}
-                href={`/pages/${page.path}`}
-                active={props.current === page.path}
-                ancestor={props.current !== page.path && isWithin(props.current, page.path)}
+                label={pageName(page().path)}
+                icon={pageIcon(page().path)}
+                href={`/pages/${page().path}`}
+                active={props.current === page().path}
+                ancestor={props.current !== page().path && isWithin(props.current, page().path)}
                 onClick={props.onNavigate}
               />
             )}

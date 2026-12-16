@@ -2,14 +2,15 @@ use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap, HashSet, hash_map::Entry},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use heinzel_sdk::Commands;
 use internment::Intern;
-use serde::Serialize;
+use serde::{Serialize, ser::SerializeMap};
 use tokio::{
-    sync::{Mutex, broadcast, mpsc},
-    time::{Instant, sleep_until},
+    sync::{Mutex, broadcast, mpsc, oneshot},
+    time::{Instant, sleep, sleep_until},
 };
 use tracing::{debug, info, warn};
 
@@ -18,22 +19,43 @@ use crate::{
     can::{
         device::Device,
         driver::{CanDriver, GetError, ReceivedMessage},
-        message::MessageType,
+        message::{Message, MessageType},
+        param::{CanParam, EncodeError},
     },
     catalog::{Catalog, param::Param as CatalogParam},
     commands::migrate_hass,
     config::Config,
     model::value::Value,
-    mqtt::Publisher,
+    mqtt::{self, Publisher},
     web::{ParamInfo, ParamUpdate, run_server},
 };
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub enum Param {
     Loading,
     /// Asked for, but the device didn't answer
     NoAnswer,
-    Value(Option<Value>),
+    /// The value and when it came in
+    Value(Option<Value>, SystemTime),
+}
+
+/// `"Loading"`, `"NoAnswer"` or `{"Value": …, "at": <ms since 1970>}`
+impl Serialize for Param {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Param::Loading => serializer.serialize_str("Loading"),
+            Param::NoAnswer => serializer.serialize_str("NoAnswer"),
+            Param::Value(value, at) => {
+                let at = at
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("Value", value)?;
+                map.serialize_entry("at", &at)?;
+                map.end()
+            }
+        }
+    }
 }
 
 /// How long a request seen on the bus may wait for its response
@@ -52,6 +74,48 @@ struct Reads {
     pending: HashSet<Read>,
 }
 
+/// Why a write failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WriteError {
+    #[error("the param can't be written")]
+    NotWritable,
+    #[error(transparent)]
+    Encode(#[from] EncodeError),
+    #[error("the device kept another value")]
+    Rejected,
+    #[error("the device didn't answer")]
+    NoAnswer,
+    #[error("the send queue is full")]
+    Busy,
+    #[error("the gateway is shutting down")]
+    Shutdown,
+}
+
+impl WriteError {
+    /// The error as the web UI knows it
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotWritable => "notWritable",
+            Self::Encode(EncodeError::Invalid) => "invalid",
+            Self::Encode(EncodeError::OutOfRange) => "outOfRange",
+            Self::Encode(EncodeError::NotAStep) => "notAStep",
+            Self::Encode(EncodeError::UnknownOption) => "unknownOption",
+            Self::Rejected => "rejected",
+            Self::NoAnswer => "noAnswer",
+            Self::Busy => "busy",
+            Self::Shutdown => "shutdown",
+        }
+    }
+}
+
+/// A value to write, and who waits for the outcome
+struct Write {
+    device: Device,
+    param: u16,
+    data: [u8; 2],
+    done: oneshot::Sender<Result<(), WriteError>>,
+}
+
 #[derive(Clone)]
 pub struct Params {
     pub values: Arc<Mutex<Values>>,
@@ -60,6 +124,9 @@ pub struct Params {
     reads_tx: mpsc::UnboundedSender<Read>,
     /// Values younger than this aren't read again on demand
     max_age: Duration,
+    writes_tx: mpsc::UnboundedSender<Write>,
+    /// How long a device gets to take a written value
+    write_settle: Duration,
 }
 
 impl Params {
@@ -112,6 +179,70 @@ impl Params {
         }
     }
 
+    /// Writes `value` (as text: `21.5`, an enum's code, `06:00-22:00`) to
+    /// `param` of `device`, then reads it back: done once the device reports
+    /// the new value.
+    pub async fn write(
+        &self,
+        device: Device,
+        param: &CatalogParam,
+        value: &str,
+    ) -> Result<(), WriteError> {
+        if !param.write {
+            return Err(WriteError::NotWritable);
+        }
+        let data = param.encode(value)?;
+        let (done, outcome) = oneshot::channel();
+        self.writes_tx
+            .send(Write {
+                device,
+                param: param.id,
+                data,
+                done,
+            })
+            .map_err(|_| WriteError::Shutdown)?;
+        outcome.await.unwrap_or(Err(WriteError::Shutdown))
+    }
+
+    /// The known value of `param`, if it is recent: then it can be trusted
+    /// to be what the device holds.
+    async fn recent_value(&self, device: Device, param: &CatalogParam) -> Option<Value> {
+        let fresh = self
+            .reads
+            .lock()
+            .await
+            .last
+            .get(&(device, param.id))
+            .is_some_and(|at| at.elapsed() < self.max_age);
+        if !fresh {
+            return None;
+        }
+        match self
+            .values
+            .lock()
+            .await
+            .get(&device.key())?
+            .get(&param.name)?
+        {
+            Param::Value(value, _) => value.clone(),
+            _ => None,
+        }
+    }
+
+    /// The value a device holds changed (written by someone): reads it once
+    /// the device took it, whatever the age of the known value.
+    fn reread(&self, device: Device, catalog: Arc<Catalog>, param: u16) {
+        let params = self.clone();
+        tokio::spawn(async move {
+            let Some(param) = catalog.param_by_id(param) else {
+                return;
+            };
+            sleep(params.write_settle).await;
+            params.reads.lock().await.last.remove(&(device, param.id));
+            params.read([(device, param)]).await;
+        });
+    }
+
     /// A param still waiting for its value gets no answer.
     async fn no_answer(&self, device: Device, param: ParamInfo) {
         {
@@ -143,12 +274,15 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     let can = Arc::new(CanDriver::new(&config.can.interface));
     let (params_tx, _) = broadcast::channel(100); // FIXME size?
     let (reads_tx, reads_rx) = mpsc::unbounded_channel();
+    let (writes_tx, writes_rx) = mpsc::unbounded_channel();
     let params: Params = Params {
         values: Arc::new(Mutex::new(HashMap::new())),
         tx: params_tx,
         reads: Arc::default(),
         reads_tx,
         max_age: config.query.max_age,
+        writes_tx,
+        write_settle: config.query.write_settle,
     };
     info!(
         "Publishing {} params to the MQTT broker at {}:{}",
@@ -156,7 +290,8 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         config.mqtt.host,
         config.mqtt.port
     );
-    let publisher = Arc::new(Publisher::start(&config, can.watch_state()).await?);
+    let (publisher, commands) = Publisher::start(&config, can.watch_state()).await?;
+    let publisher = Arc::new(publisher);
     let devices = device_params(&config, &catalog);
     let (queries_tx, queries_rx) = mpsc::unbounded_channel();
     tokio::spawn(recv_params(
@@ -171,6 +306,15 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         config.query.timeout,
         catalog.clone(),
         can.clone(),
+    ));
+    tokio::spawn(write_commands(params.clone(), commands, catalog.clone()));
+    tokio::spawn(write_params(
+        params.clone(),
+        writes_rx,
+        config.query.timeout,
+        catalog.clone(),
+        can.clone(),
+        publisher.clone(),
     ));
     tokio::spawn(query_params(
         params.clone(),
@@ -351,6 +495,111 @@ async fn read_params(
     }
 }
 
+/// Writes the values set in Home Assistant.
+async fn write_commands(
+    params: Params,
+    mut commands: Commands<mqtt::Write>,
+    catalog: Arc<Catalog>,
+) {
+    while let Some(command) = commands.recv().await {
+        let params = params.clone();
+        let catalog = catalog.clone();
+        // one at a time is the queue's business: the next command needn't wait here
+        tokio::spawn(async move {
+            let Some(param) = catalog.param_by_id(command.param) else {
+                return;
+            };
+            if let Err(e) = params.write(command.device, param, &command.value).await {
+                warn!(
+                    "Can't write {:?} to {}/{}: {e}",
+                    command.value, command.device, param.name
+                );
+            }
+        });
+    }
+}
+
+/// Writes the values asked for, one after the other: each is sent, then read
+/// back. A write that doesn't take publishes the value the device holds
+/// again, so a control in Home Assistant snaps back.
+async fn write_params(
+    params: Params,
+    mut writes: mpsc::UnboundedReceiver<Write>,
+    timeout: Duration,
+    catalog: Arc<Catalog>,
+    can: Arc<CanDriver>,
+    publisher: Arc<Publisher>,
+) {
+    while let Some(write) = writes.recv().await {
+        let param: &CatalogParam = catalog
+            .param_by_id(write.param)
+            .expect("writes come from the catalog");
+        let result = write_param(&params, &write, param, timeout, &can).await;
+        match &result {
+            Ok(()) => info!("Wrote {}/{}", write.device, param.name),
+            Err(e) => {
+                warn!("Writing {}/{} failed: {e}", write.device, param.name);
+                let current = match params
+                    .values
+                    .lock()
+                    .await
+                    .get(&write.device.key())
+                    .and_then(|values| values.get(&param.name))
+                {
+                    Some(Param::Value(value, _)) => value.clone(),
+                    _ => None,
+                };
+                publisher.publish(write.device, param, current.as_ref());
+            }
+        }
+        let shutdown = result == Err(WriteError::Shutdown);
+        let _ = write.done.send(result);
+        if shutdown {
+            return;
+        }
+    }
+}
+
+async fn write_param(
+    params: &Params,
+    write: &Write,
+    param: &CatalogParam,
+    timeout: Duration,
+    can: &CanDriver,
+) -> Result<(), WriteError> {
+    let wanted = param.decode(write.data);
+    // the device holds it already: spare its memory the write
+    if let Some(current) = params.recent_value(write.device, param).await
+        && param.encode(&current.to_string()) == Ok(write.data)
+    {
+        debug!("{}/{} is {current} already", write.device, param.name);
+        return Ok(());
+    }
+    debug!(
+        "Setting {}/{} to {:02x} {:02x}",
+        write.device, param.name, write.data[0], write.data[1]
+    );
+    can.send(Message {
+        sender: Device::TG,
+        receiver: write.device,
+        r#type: MessageType::Set,
+        param: param.id,
+        data: write.data,
+    })
+    .map_err(|e| match e {
+        mpsc::error::TrySendError::Full(_) => WriteError::Busy,
+        mpsc::error::TrySendError::Closed(_) => WriteError::Shutdown,
+    })?;
+    sleep(params.write_settle).await;
+    match can.get(write.device, param, timeout).await {
+        Ok(value) if value == wanted => Ok(()),
+        Ok(_) => Err(WriteError::Rejected),
+        Err(GetError::Timeout) => Err(WriteError::NoAnswer),
+        Err(GetError::QueueFull) => Err(WriteError::Busy),
+        Err(GetError::Shutdown) => Err(WriteError::Shutdown),
+    }
+}
+
 async fn recv_params(
     params: Params,
     mut rx: broadcast::Receiver<ReceivedMessage>,
@@ -391,13 +640,14 @@ async fn recv_params(
                 }
             }
             MessageType::Response => {
+                let received = Param::Value(value.clone(), SystemTime::now());
                 params
                     .values
                     .lock()
                     .await
                     .entry(message.sender.key())
                     .or_default()
-                    .insert(param.name, Param::Value(value.clone()));
+                    .insert(param.name, received.clone());
                 params
                     .reads
                     .lock()
@@ -408,8 +658,12 @@ async fn recv_params(
                 let _ = params.tx.send(Arc::new(ParamUpdate {
                     device: message.sender.into(),
                     param: param.into(),
-                    value: Param::Value(value.clone()),
+                    value: received,
                 }));
+            }
+            // someone else changed a value: read what the device took
+            MessageType::Set if message.sender != Device::TG => {
+                params.reread(message.receiver, catalog.clone(), param.id);
             }
             // Ignore other message types
             _ => {}
@@ -421,17 +675,116 @@ async fn recv_params(
 mod tests {
     use super::*;
 
+    #[test]
+    fn param_json() {
+        let json = |p: Param| serde_json::to_string(&p).unwrap();
+        assert_eq!(json(Param::Loading), r#""Loading""#);
+        assert_eq!(json(Param::NoAnswer), r#""NoAnswer""#);
+        let at = UNIX_EPOCH + Duration::from_millis(1_766_000_000_123);
+        assert_eq!(
+            json(Param::Value(None, at)),
+            r#"{"Value":null,"at":1766000000123}"#
+        );
+    }
+
     fn params(max_age: Duration) -> (Params, mpsc::UnboundedReceiver<Read>) {
+        let (params, reads, writes) = params_with_writes(max_age);
+        std::mem::forget(writes);
+        (params, reads)
+    }
+
+    fn params_with_writes(
+        max_age: Duration,
+    ) -> (
+        Params,
+        mpsc::UnboundedReceiver<Read>,
+        mpsc::UnboundedReceiver<Write>,
+    ) {
         let (tx, _) = broadcast::channel(10);
         let (reads_tx, reads_rx) = mpsc::unbounded_channel();
+        let (writes_tx, writes_rx) = mpsc::unbounded_channel();
         let params = Params {
             values: Arc::default(),
             tx,
             reads: Arc::default(),
             reads_tx,
             max_age,
+            writes_tx,
+            write_settle: Duration::ZERO,
         };
-        (params, reads_rx)
+        (params, reads_rx, writes_rx)
+    }
+
+    #[tokio::test]
+    async fn write_refusals() {
+        let catalog = Catalog::load().unwrap();
+        let (params, _reads, mut writes) = params_with_writes(Duration::from_secs(60));
+        let outside = catalog.param_by_name("outside_temp").unwrap();
+        assert_eq!(
+            params.write(Device::HG1, outside, "10").await,
+            Err(WriteError::NotWritable)
+        );
+        let feed = catalog.param_by_name("max_feed_temp").unwrap();
+        assert_eq!(
+            params.write(Device::HC1, feed, "25.5").await,
+            Err(WriteError::Encode(EncodeError::NotAStep))
+        );
+        assert!(writes.try_recv().is_err());
+
+        // a valid value is queued with its data
+        let pending = tokio::spawn({
+            let params = params.clone();
+            async move {
+                let catalog = Catalog::load().unwrap();
+                let feed = catalog.param_by_name("max_feed_temp").unwrap();
+                params.write(Device::HC1, feed, "26").await
+            }
+        });
+        let write = writes.recv().await.unwrap();
+        assert_eq!((write.device, write.data), (Device::HC1, [0x01, 0x04]));
+        write.done.send(Err(WriteError::Rejected)).unwrap();
+        assert_eq!(pending.await.unwrap(), Err(WriteError::Rejected));
+    }
+
+    #[tokio::test]
+    async fn write_skips_unchanged() {
+        let catalog = Catalog::load().unwrap();
+        let feed = catalog.param_by_name("max_feed_temp").unwrap();
+        let (params, _reads) = params(Duration::from_secs(60));
+        params
+            .values
+            .lock()
+            .await
+            .entry(Device::HC1.key())
+            .or_default()
+            .insert(feed.name, Param::Value(feed.decode([0x01, 0x04]), SystemTime::now()));
+        params
+            .reads
+            .lock()
+            .await
+            .last
+            .insert((Device::HC1, feed.id), Instant::now());
+        // no CAN bus here: a write that went out would fail
+        let can = CanDriver::new("thermagate-test-none");
+        let (done, _) = oneshot::channel();
+        let write = Write {
+            device: Device::HC1,
+            param: feed.id,
+            data: [0x01, 0x04],
+            done,
+        };
+        let timeout = Duration::from_millis(10);
+        assert_eq!(
+            write_param(&params, &write, feed, timeout, &can).await,
+            Ok(())
+        );
+
+        // an old value isn't trusted: this one goes out (and isn't answered)
+        params.reads.lock().await.last.clear();
+        assert_ne!(
+            write_param(&params, &write, feed, timeout, &can).await,
+            Ok(())
+        );
     }
 
     #[tokio::test]
@@ -488,8 +841,8 @@ mod tests {
             .await
             .get_mut("hg1")
             .unwrap()
-            .insert(param.name, Param::Value(None));
+            .insert(param.name, Param::Value(None, SystemTime::now()));
         params.no_answer(Device::HG1, param.into()).await;
-        assert!(matches!(state(&params).await, Param::Value(None)));
+        assert!(matches!(state(&params).await, Param::Value(None, _)));
     }
 }

@@ -84,7 +84,7 @@ export function CanMonitor() {
     [...params().keys()].sort().map((name) => ({ value: name, label: name })),
   );
 
-  const time = createMemo(() => new Intl.DateTimeFormat(language(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  const time = createMemo(() => new Intl.DateTimeFormat(language(), { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }));
   const columns = (): Column<Row>[] => [
     { key: "at", header: t("can.time"), nowrap: true, hideNarrow: true, cell: (m) => <Text tabular>{time().format(m.at)}</Text> },
     { key: "raw", header: t("can.raw"), nowrap: true, hideNarrow: true, cell: (m) => <Code plain>{m.raw.map((n) => hex(n, 2)).join(" ")}</Code> },
@@ -137,7 +137,7 @@ export function CanMonitor() {
           </Cluster>
         }
       />
-      <Stack fill gutter padding={[6, 0, 6]} gap={4}>
+      <Stack fill gutter padding={[6, 0, 0]} gap={4}>
         <FilterBar
           filters={[
             { id: "sender", label: t("can.sender"), options: deviceOptions(), multiple: true, display: "menu" },
@@ -163,6 +163,7 @@ export function CanMonitor() {
           rowKey={(m) => String(m.id)}
           density="compact"
           fill
+          bleed
           live={!paused()}
           empty={<Text tone="muted">{paused() ? t("can.emptyPaused") : t("can.waiting")}</Text>}
         />

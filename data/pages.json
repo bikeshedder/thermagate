@@ -50,29 +50,36 @@
     },
     {
         "path": "time-program/party",
+        "view": "special",
         "params": [
-            "hc1.party"
+            "hc1.party",
+            "hc1.room_temp_target_1"
         ]
     },
     {
         "path": "time-program/absent",
+        "view": "special",
         "params": [
-            "hc1.absent"
+            "hc1.absent",
+            "hc1.room_temp_absent"
         ]
     },
     {
         "path": "time-program/holiday",
+        "view": "dateSpan",
         "params": [
             "hc1.holiday_begin_day",
             "hc1.holiday_begin_month",
             "hc1.holiday_begin_year",
             "hc1.holiday_end_day",
             "hc1.holiday_end_month",
-            "hc1.holiday_end_year"
+            "hc1.holiday_end_year",
+            "hc1.room_temp_absent"
         ]
     },
     {
         "path": "time-program/public-holiday",
+        "view": "dateSpan",
         "params": [
             "hc1.public_holiday_begin_day",
             "hc1.public_holiday_begin_month",
@@ -84,6 +91,7 @@
     },
     {
         "path": "time-program/heating-circuit-auto-1",
+        "view": "timeProgram",
         "params": [
             "hc1.hc_auto_1_mon_1",
             "hc1.hc_auto_1_mon_2",
@@ -105,11 +113,16 @@
             "hc1.hc_auto_1_sat_3",
             "hc1.hc_auto_1_sun_1",
             "hc1.hc_auto_1_sun_2",
-            "hc1.hc_auto_1_sun_3"
+            "hc1.hc_auto_1_sun_3",
+            "hc1.room_temp_target_1",
+            "hc1.room_temp_target_2",
+            "hc1.room_temp_target_3",
+            "hc1.reduce_room_temp"
         ]
     },
     {
         "path": "time-program/heating-circuit-auto-2",
+        "view": "timeProgram",
         "params": [
             "hc1.hc_auto_2_mon_1",
             "hc1.hc_auto_2_mon_2",
@@ -131,11 +144,16 @@
             "hc1.hc_auto_2_sat_3",
             "hc1.hc_auto_2_sun_1",
             "hc1.hc_auto_2_sun_2",
-            "hc1.hc_auto_2_sun_3"
+            "hc1.hc_auto_2_sun_3",
+            "hc1.room_temp_target_1",
+            "hc1.room_temp_target_2",
+            "hc1.room_temp_target_3",
+            "hc1.reduce_room_temp"
         ]
     },
     {
         "path": "time-program/hot-water-auto-1",
+        "view": "timeProgram",
         "params": [
             "hg1.dhw_auto_1_mon_1",
             "hg1.dhw_auto_1_mon_2",
@@ -157,11 +175,15 @@
             "hg1.dhw_auto_1_sat_3",
             "hg1.dhw_auto_1_sun_1",
             "hg1.dhw_auto_1_sun_2",
-            "hg1.dhw_auto_1_sun_3"
+            "hg1.dhw_auto_1_sun_3",
+            "hg1.hot_water_temp_target_1",
+            "hg1.hot_water_temp_target_2",
+            "hg1.hot_water_temp_target_3"
         ]
     },
     {
         "path": "time-program/hot-water-auto-2",
+        "view": "timeProgram",
         "params": [
             "hg1.dhw_auto_2_mon_1",
             "hg1.dhw_auto_2_mon_2",
@@ -183,11 +205,15 @@
             "hg1.dhw_auto_2_sat_3",
             "hg1.dhw_auto_2_sun_1",
             "hg1.dhw_auto_2_sun_2",
-            "hg1.dhw_auto_2_sun_3"
+            "hg1.dhw_auto_2_sun_3",
+            "hg1.hot_water_temp_target_1",
+            "hg1.hot_water_temp_target_2",
+            "hg1.hot_water_temp_target_3"
         ]
     },
     {
         "path": "time-program/circulation",
+        "view": "timeProgram",
         "params": [
             "hg1.circulation_mon_1",
             "hg1.circulation_mon_2",
@@ -649,29 +675,36 @@
     },
     {
         "path": "mixer-2/time-program/party",
+        "view": "special",
         "params": [
-            "hc2.party"
+            "hc2.party",
+            "hc2.room_temp_target_1"
         ]
     },
     {
         "path": "mixer-2/time-program/absent",
+        "view": "special",
         "params": [
-            "hc2.absent"
+            "hc2.absent",
+            "hc2.room_temp_absent"
         ]
     },
     {
         "path": "mixer-2/time-program/holiday",
+        "view": "dateSpan",
         "params": [
             "hc2.holiday_begin_day",
             "hc2.holiday_begin_month",
             "hc2.holiday_begin_year",
             "hc2.holiday_end_day",
             "hc2.holiday_end_month",
-            "hc2.holiday_end_year"
+            "hc2.holiday_end_year",
+            "hc2.room_temp_absent"
         ]
     },
     {
         "path": "mixer-2/time-program/public-holiday",
+        "view": "dateSpan",
         "params": [
             "hc2.public_holiday_begin_day",
             "hc2.public_holiday_begin_month",
@@ -683,6 +716,7 @@
     },
     {
         "path": "mixer-2/time-program/heating-circuit-auto-1",
+        "view": "timeProgram",
         "params": [
             "hc2.hc_auto_1_mon_1",
             "hc2.hc_auto_1_mon_2",
@@ -704,11 +738,16 @@
             "hc2.hc_auto_1_sat_3",
             "hc2.hc_auto_1_sun_1",
             "hc2.hc_auto_1_sun_2",
-            "hc2.hc_auto_1_sun_3"
+            "hc2.hc_auto_1_sun_3",
+            "hc2.room_temp_target_1",
+            "hc2.room_temp_target_2",
+            "hc2.room_temp_target_3",
+            "hc2.reduce_room_temp"
         ]
     },
     {
         "path": "mixer-2/time-program/heating-circuit-auto-2",
+        "view": "timeProgram",
         "params": [
             "hc2.hc_auto_2_mon_1",
             "hc2.hc_auto_2_mon_2",
@@ -730,7 +769,11 @@
             "hc2.hc_auto_2_sat_3",
             "hc2.hc_auto_2_sun_1",
             "hc2.hc_auto_2_sun_2",
-            "hc2.hc_auto_2_sun_3"
+            "hc2.hc_auto_2_sun_3",
+            "hc2.room_temp_target_1",
+            "hc2.room_temp_target_2",
+            "hc2.room_temp_target_3",
+            "hc2.reduce_room_temp"
         ]
     },
     {

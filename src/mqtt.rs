@@ -10,11 +10,12 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use heinzel_sdk::{
-    Category, Device as _, DeviceHandle, DynValue, EntityBuilder, EntitySet, Info, Numeric,
-    Running, Sensor, Settings, State,
+    Category, Commands, Control, Device as _, DeviceHandle, DynValue, EntityBuilder, EntitySet,
+    Info, Numeric, Running, Sensor, Settings, State,
     hass::Component,
     vocabulary::{
-        BinarySensorDeviceClass, SensorDeviceClass, StateClass, Unit as HassUnit,
+        BinarySensorDeviceClass, NumberDeviceClass, SensorDeviceClass, StateClass,
+        Unit as HassUnit,
         unit::{
             UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower, UnitOfPressure, UnitOfRatio,
             UnitOfTemperature, UnitOfTime, UnitOfVolumeFlowRate,
@@ -37,7 +38,8 @@ use crate::{
 #[device(
     manufacturer = "Thermagate",
     model = "Thermagate",
-    sw_version = env!("CARGO_PKG_VERSION")
+    sw_version = env!("CARGO_PKG_VERSION"),
+    command = Write
 )]
 pub struct Gateway {
     /// Whether the CAN bus is connected.
@@ -51,10 +53,20 @@ pub struct Gateway {
 
 /// A device on the CAN bus.
 #[derive(heinzel_sdk::Device)]
-#[device(manufacturer = "ROTEX / Daikin")]
+#[device(manufacturer = "ROTEX / Daikin", command = Write)]
 pub struct BusDevice;
 
-type Command = std::convert::Infallible;
+/// A value set in Home Assistant (or on the command topic), to write to the
+/// param of a device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Write {
+    pub device: Device,
+    pub param: u16,
+    /// The value as the param takes it as text (`Params::write`)
+    pub value: String,
+}
+
+type Command = Write;
 
 /// The published params, by device and param ID.
 type Entities = HashMap<(Device, u16), Entity>;
@@ -81,7 +93,7 @@ impl Publisher {
     pub async fn start(
         config: &Config,
         bus: watch::Receiver<BusState>,
-    ) -> Result<Self, heinzel_sdk::Error> {
+    ) -> Result<(Self, Commands<Write>), heinzel_sdk::Error> {
         let settings =
             Settings::from(config.mqtt.clone()).home_assistant_config(&config.home_assistant);
         Self::start_with(config, settings, bus).await
@@ -92,11 +104,11 @@ impl Publisher {
         config: &Config,
         settings: Settings,
         mut bus: watch::Receiver<BusState>,
-    ) -> Result<Self, heinzel_sdk::Error> {
+    ) -> Result<(Self, Commands<Write>), heinzel_sdk::Error> {
         let Running {
             entities: gateway,
             handle,
-            ..
+            commands,
         } = Gateway::builder(config.device.id.clone())
             .name(config.device.name.clone())
             .start(settings)
@@ -110,12 +122,15 @@ impl Publisher {
                 }
             }
         });
-        Ok(Self {
-            entities: Mutex::default(),
-            handle,
-            name: config.device.name.clone(),
-            language: config.language,
-        })
+        Ok((
+            Self {
+                entities: Mutex::default(),
+                handle,
+                name: config.device.name.clone(),
+                language: config.language,
+            },
+            commands,
+        ))
     }
 
     /// Announces `device` with its software version and the entities of
@@ -136,7 +151,7 @@ impl Publisher {
             .iter()
             .map(|param| {
                 let entity = Entity {
-                    state: add_param(&mut child, param, self.language),
+                    state: add_param(&mut child, device, param, self.language),
                     liters_per_hour: param.unit() == Some(Unit::LitersPerHour),
                 };
                 ((device, param.id), entity)
@@ -161,15 +176,20 @@ impl Publisher {
     }
 }
 
-/// Adds the entity of `param` to `set`.
-fn add_param(set: &mut EntitySet<Command>, param: &Param, language: Language) -> State<DynValue> {
+/// Adds the entity of `param` of `device` to `set`: a control if the param
+/// can be written, else a sensor.
+fn add_param(
+    set: &mut EntitySet<Command>,
+    device: Device,
+    param: &Param,
+    language: Language,
+) -> State<DynValue> {
+    if param.write {
+        return add_control(set, device, param, language);
+    }
     let id = param.name.to_lowercase();
     let key = format!("{:04x}", param.id);
-    let name = match language {
-        Language::DE => param.label.de,
-        Language::EN => param.label.en,
-    }
-    .to_string();
+    let name = label(param, language);
     let unit = param.unit();
     match &param.r#type {
         ParamType::Bool(_) => set.sensor::<bool>(id).key(key).name(name).into(),
@@ -203,6 +223,145 @@ fn add_param(set: &mut EntitySet<Command>, param: &Param, language: Language) ->
         ParamType::Time(_) | ParamType::TimeRange(_) => {
             set.sensor::<String>(id).key(key).name(name).into()
         }
+    }
+}
+
+fn label(param: &Param, language: Language) -> String {
+    match language {
+        Language::DE => param.label.de,
+        Language::EN => param.label.en,
+    }
+    .to_string()
+}
+
+/// Adds a writable param as a control: a switch, a number with its range
+/// and steps, a select of its options, or a text (times).
+fn add_control(
+    set: &mut EntitySet<Command>,
+    device: Device,
+    param: &'_ Param,
+    language: Language,
+) -> State<DynValue> {
+    let id = param.name.to_lowercase();
+    let key = format!("{:04x}", param.id);
+    let name = label(param, language);
+    let param_id = param.id;
+    // m³/h in Home Assistant: no writable param has liters per hour yet
+    let liters_per_hour = param.unit() == Some(Unit::LitersPerHour);
+    let scale = match &param.r#type {
+        ParamType::Dec(p) => p.scale,
+        _ => 0,
+    };
+    let command = move |_: State<DynValue>, value: DynValue| Write {
+        device,
+        param: param_id,
+        value: write_text(&value, scale, liters_per_hour),
+    };
+    let number = |set: &mut EntitySet<Command>, min: Option<f64>, max: Option<f64>, step: f64| {
+        let control = set
+            .control_dyn::<f64>(id.clone(), command.clone())
+            .key(key.clone())
+            .name(name.clone());
+        with_unit(ranged(control, min, max).step(step), param).into()
+    };
+    let integer =
+        |set: &mut EntitySet<Command>, min: Option<i64>, max: Option<i64>, step: Option<i64>| {
+            let control = set
+                .control_dyn::<i64>(id.clone(), command.clone())
+                .key(key.clone())
+                .name(name.clone());
+            with_unit(ranged(control, min, max).step(step.unwrap_or(1)), param).into()
+        };
+    let f = |v: Option<rust_decimal::Decimal>| v.and_then(|v| v.to_f64());
+    match &param.r#type {
+        ParamType::Bool(_) => set
+            .control_dyn::<bool>(id, command)
+            .key(key)
+            .name(name)
+            .into(),
+        ParamType::Dec(p) => {
+            let step = p
+                .step
+                .and_then(|s| s.to_f64())
+                .unwrap_or(10f64.powi(-(p.scale as i32)));
+            number(set, f(p.min), f(p.max), step)
+        }
+        ParamType::I8(p) => integer(
+            set,
+            p.min.map(i64::from),
+            p.max.map(i64::from),
+            p.step.map(i64::from),
+        ),
+        ParamType::I16(p) => integer(
+            set,
+            p.min.map(i64::from),
+            p.max.map(i64::from),
+            p.step.map(i64::from),
+        ),
+        ParamType::U16(p) => integer(
+            set,
+            p.min.map(i64::from),
+            p.max.map(i64::from),
+            p.step.map(i64::from),
+        ),
+        ParamType::Enum8(e) => set
+            .control_dyn::<String>(id, command)
+            .key(key)
+            .name(name)
+            .options(e.variants.iter().map(|v| v.code.to_string()))
+            .into(),
+        ParamType::Enum16(e) => set
+            .control_dyn::<String>(id, command)
+            .key(key)
+            .name(name)
+            .options(e.variants.iter().map(|v| v.code.to_string()))
+            .into(),
+        ParamType::Time(_) | ParamType::TimeRange(_) => set
+            .control_dyn::<String>(id, command)
+            .key(key)
+            .name(name)
+            .into(),
+    }
+}
+
+/// The range of a number control, where the catalog knows both ends
+fn ranged<'a, T: Numeric>(
+    control: EntityBuilder<'a, Control<T>>,
+    min: Option<T>,
+    max: Option<T>,
+) -> EntityBuilder<'a, Control<T>> {
+    match (min, max) {
+        (Some(min), Some(max)) => control.range(min..=max),
+        _ => control,
+    }
+}
+
+/// The unit of a number control, and the device class where the unit
+/// implies the wrong one or none
+fn with_unit<'a, T: Numeric<ControlClass = NumberDeviceClass>>(
+    control: EntityBuilder<'a, Control<T>>,
+    param: &Param,
+) -> EntityBuilder<'a, Control<T>> {
+    let Some(unit) = param.unit() else {
+        return control;
+    };
+    let control = control.unit(hass_unit(unit, param).0);
+    match unit {
+        // a difference: not converted as an absolute temperature
+        Unit::Kelvin => control.device_class(NumberDeviceClass::TemperatureDelta),
+        Unit::Bar => control.device_class(NumberDeviceClass::Pressure),
+        _ => control,
+    }
+}
+
+/// A value set in Home Assistant as the text `Params::write` takes: decimals
+/// at the param's scale (no binary fractions), m³/h back in liters per hour.
+fn write_text(value: &DynValue, scale: u32, liters_per_hour: bool) -> String {
+    match value {
+        DynValue::Float(v) if liters_per_hour => format!("{:.0}", v * 1000.0),
+        DynValue::Float(v) => format!("{v:.prec$}", prec = scale as usize),
+        DynValue::Integer(v) if liters_per_hour => (v * 1000).to_string(),
+        value => value.to_string(),
     }
 }
 
@@ -340,6 +499,7 @@ mod tests {
     struct Running {
         broker: MemoryBroker,
         publisher: Publisher,
+        commands: Commands<Write>,
         catalog: Catalog,
         bus: watch::Sender<BusState>,
     }
@@ -351,7 +511,7 @@ mod tests {
         let broker = MemoryBroker::new();
         let settings = Settings::memory(&broker).home_assistant_config(&config.home_assistant);
         let (bus, bus_state) = watch::channel(BusState::Connecting);
-        let publisher = Publisher::start_with(&config, settings, bus_state)
+        let (publisher, commands) = Publisher::start_with(&config, settings, bus_state)
             .await
             .unwrap();
         let mut by_device: Vec<(Device, Vec<&Param>)> = Vec::new();
@@ -375,6 +535,7 @@ mod tests {
         Running {
             broker,
             publisher,
+            commands,
             catalog,
             bus,
         }
@@ -496,6 +657,7 @@ mod tests {
         assert_eq!(energy["state_class"], "total_increasing");
 
         let mode = component("operating_mode");
+        assert_eq!(mode["platform"], "select", "{mode}");
         assert!(
             mode["options"]
                 .as_array()
@@ -610,5 +772,76 @@ mod tests {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(running.retained("thermagate/state/hc1/outside_temp"), None);
+    }
+
+    #[tokio::test]
+    async fn writable_params_are_controls() {
+        let toml = r#"
+            [[params]]
+            device = "HC1"
+            param = "max_feed_temp"
+            [[params]]
+            device = "HC1"
+            param = "screed"
+            [[params]]
+            device = "HC1"
+            param = "party"
+            [[params]]
+            device = "HC1"
+            param = "hc_auto_1_mon_1"
+        "#;
+        let mut running = start(toml).await;
+        let hc1 = running.discovery("thermagate_0300").await;
+        let component = |param: &str| hc1["components"][&running.key(param)].clone();
+
+        let feed = component("max_feed_temp");
+        assert_eq!(feed["platform"], "number", "{feed}");
+        assert_eq!(feed["min"], 20.0);
+        assert_eq!(feed["max"], 90.0);
+        assert_eq!(feed["step"], 1.0);
+        assert_eq!(feed["unit_of_measurement"], "°C");
+        assert_eq!(component("screed")["platform"], "switch");
+        assert_eq!(component("party")["step"], 15.0);
+        assert_eq!(component("hc_auto_1_mon_1")["platform"], "text");
+
+        // a value set in Home Assistant arrives as a write, as the param takes it
+        let command_topic = feed["command_topic"].as_str().unwrap().to_owned();
+        let client = running
+            .broker
+            .connect(&heinzel_sdk::mqtt::Options::new("test", ""));
+        client
+            .publish(
+                command_topic,
+                "45",
+                heinzel_sdk::mqtt::QoS::AtLeastOnce,
+                false,
+            )
+            .await
+            .unwrap();
+        let write = tokio::time::timeout(Duration::from_secs(1), running.commands.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            write,
+            Write {
+                device: Device::HC1,
+                param: running.param("max_feed_temp").id,
+                value: "45.0".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn write_texts() {
+        assert_eq!(write_text(&DynValue::Float(21.5), 1, false), "21.5");
+        assert_eq!(write_text(&DynValue::Float(0.1 + 0.2), 1, false), "0.3");
+        assert_eq!(write_text(&DynValue::Integer(45), 0, false), "45");
+        assert_eq!(write_text(&DynValue::Float(1.2), 0, true), "1200");
+        assert_eq!(write_text(&DynValue::Boolean(true), 0, false), "true");
+        assert_eq!(
+            write_text(&DynValue::String("06:00 - 22:00".into()), 0, false),
+            "06:00 - 22:00"
+        );
     }
 }

@@ -1,0 +1,22 @@
+{
+  "change": "Ändern",
+  "description": "Wird an {$device} geschrieben und danach zurückgelesen.",
+  "save": "Speichern",
+  "value": "Wert",
+  "inUse": "In Verwendung",
+  "inUseHint": "Aus: Diese Schaltzeit wird nicht verwendet.",
+  "start": "Von",
+  "end": "Bis",
+  "error.empty": "Gib einen Wert ein.",
+  "error.disconnected": "Keine Verbindung zum Gateway.",
+  "error.timeout": "Das Gateway hat das Schreiben nicht rechtzeitig bestätigt.",
+  "error.notWritable": "Dieser Parameter kann nicht geschrieben werden.",
+  "error.invalid": "Das ist kein gültiger Wert.",
+  "error.outOfRange": "Der Wert liegt außerhalb des erlaubten Bereichs.",
+  "error.notAStep": "Der Wert passt nicht zur Schrittweite des Parameters.",
+  "error.unknownOption": "Das ist keine der Optionen.",
+  "error.rejected": "Das Gerät hat einen anderen Wert behalten.",
+  "error.noAnswer": "Das Gerät hat beim Zurücklesen nicht geantwortet.",
+  "error.busy": "Der Bus ist ausgelastet. Versuch es noch einmal.",
+  "error.shutdown": "Das Gateway fährt herunter."
+}

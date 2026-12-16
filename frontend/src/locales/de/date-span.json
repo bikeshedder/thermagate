@@ -1,0 +1,9 @@
+{
+  "holiday": "Urlaub",
+  "publicHoliday": "Feiertag",
+  "holidayAbout": "An diesen Tagen werden die Räume den ganzen Tag auf der Abwesenheitstemperatur gehalten. Er startet nicht an einem Tag, an dem die Betriebsart Standby ist.",
+  "publicHolidayAbout": "An diesen Tagen regelt der Regler nach den Sonntagseinstellungen von Heizkreis Automatik 1 und Warmwasser Automatik 1.",
+  "span": "{$start} bis {$end}",
+  "none": "Nicht festgelegt",
+  "saveFailed": "Die Tage wurden nicht gespeichert"
+}

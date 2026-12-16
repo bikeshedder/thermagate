@@ -12,6 +12,15 @@ history: see "Upgrading from thermagate 0.2" in the README.
 
 ### Changed
 
+- Time programs are edited as a week: the three switching cycles of each
+  day as fixed periods, dragged or typed, for single days or Mon–Fri,
+  Sat–Sun and the whole week, with the setpoints they heat to beside them.
+  Saving writes only the cycles that changed; Factory settings restores the
+  controller's defaults. Party and Absent get a duration and Start / End
+  now, Holiday and Public holiday a calendar. A page with unsaved changes
+  can't be left until they are saved or reset.
+- The web interface shows a 24-hour clock in every language, and ISO dates
+  (2026-12-16) in English.
 - MQTT and Home Assistant now use [heinzel-sdk](https://github.com/bikeshedder/heinzel)
   instead of `nrg`. Publishing resumes after a broker outage, and values are
   retried when the outgoing queue was full.
@@ -42,6 +51,14 @@ history: see "Upgrading from thermagate 0.2" in the README.
 
 ### Added
 
+- The web interface shows how old each value is ("3 minutes ago"), on the
+  param cards and as a column of the parameters table. The gateway sends
+  values as `{"Value": …, "at": <ms since 1970>}`, also in `/api/v1/params`.
+- Writing params from the web interface and from Home Assistant: writable
+  params become numbers, selects, switches and texts there. Each write is
+  checked against the param's range and steps, then read back
+  (`[query] write_settle`). Changes another device (the RoCon) writes are
+  read back, too.
 - Statistics › Month › CoP: the heat pump's energy divided by the
   electrical energy, per month and for the year.
 - `thermagate migrate-hass` removes the Home Assistant entities of 0.2, so

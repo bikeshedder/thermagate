@@ -37,7 +37,7 @@ pub async fn cmd(
     let value = can.get(args.device, param, config.query.timeout).await?;
     warn!("Current value: {:?}", value);
 
-    let encoded_value = param.encode_str(&args.value).unwrap();
+    let encoded_value = param.encode(&args.value)?;
     info!(
         "New value (hex encoded): {:02x} {:02x}",
         encoded_value[0], encoded_value[1]

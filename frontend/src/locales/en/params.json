@@ -4,6 +4,7 @@
   "search": "Search parameters…",
   "device": "Device",
   "name": "Parameter",
+  "age": "Updated",
   "value": "Value",
   "waiting.title": "No values yet",
   "waiting.description": "The gateway sends its values as soon as it is connected.",

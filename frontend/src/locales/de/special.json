@@ -1,0 +1,11 @@
+{
+  "party": "Party",
+  "absent": "Abwesend",
+  "partyAbout": "Verlängert die Heizzeit oder startet sie früher: Die Räume werden auf Raumtemperatur Soll 1 ({$temperature}) geheizt. Das Warmwasser bleibt unberührt.",
+  "absentAbout": "Hält die Räume eine Zeit lang auf der Abwesenheitstemperatur ({$temperature}). Das Warmwasser bleibt unberührt.",
+  "duration": "Dauer",
+  "start": "Starten",
+  "end": "Jetzt beenden",
+  "active": "Aktiv – {$duration} h",
+  "notWritten": "Nicht geschrieben"
+}

@@ -1,0 +1,14 @@
+{
+  "label": "Schaltzyklen",
+  "factory": "Werkseinstellung",
+  "setpoints": "Sollwerte",
+  "mode1": "der Betriebsart Automatik 1",
+  "mode2": "der Betriebsart Automatik 2",
+  "modesHotWater1": "den Betriebsarten Automatik 1, Heizen, Absenken und Sommer",
+  "heatingHint": "Läuft in {$mode}. Schaltzyklus 1 heizt die Räume auf {$t1}, Zyklus 2 auf {$t2}, Zyklus 3 auf {$t3}; außerhalb der Zyklen auf die Absenktemperatur ({$reduced}).",
+  "hotWaterHint": "Läuft in {$mode}. Schaltzyklus 1 heizt das Warmwasser auf {$t1}, Zyklus 2 auf {$t2}, Zyklus 3 auf {$t3}.",
+  "circulationHint": "Die Zirkulationspumpe läuft während der Schaltzyklen.",
+  "noAnswer": "Das Gerät hat nicht für jeden Schaltzyklus geantwortet.",
+  "saveFailed": ".input {$n :number} .match $n one {{Ein Schaltzyklus wurde nicht gespeichert}} * {{{$n} Schaltzyklen wurden nicht gespeichert}}",
+  "failure": "{$cycle}: {$message}"
+}

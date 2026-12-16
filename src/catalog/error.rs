@@ -22,4 +22,7 @@ pub enum CatalogError {
 
     #[error("Unknown parameter: {0}")]
     UnknownParameter(String),
+
+    #[error("Invalid time default: {0}")]
+    InvalidTimeDefault(String),
 }

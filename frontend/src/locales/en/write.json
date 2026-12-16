@@ -1,0 +1,22 @@
+{
+  "change": "Change",
+  "description": "Written to {$device}, then read back.",
+  "save": "Save",
+  "value": "Value",
+  "inUse": "In use",
+  "inUseHint": "Off: this switching time isn't used.",
+  "start": "From",
+  "end": "To",
+  "error.empty": "Enter a value.",
+  "error.disconnected": "Not connected to the gateway.",
+  "error.timeout": "The gateway didn't confirm the write in time.",
+  "error.notWritable": "This param can't be written.",
+  "error.invalid": "That is not a valid value.",
+  "error.outOfRange": "The value is outside the allowed range.",
+  "error.notAStep": "The value doesn't fit the param's steps.",
+  "error.unknownOption": "That is not one of the options.",
+  "error.rejected": "The device kept another value.",
+  "error.noAnswer": "The device didn't answer when the value was read back.",
+  "error.busy": "The bus is busy. Try again.",
+  "error.shutdown": "The gateway is shutting down."
+}
