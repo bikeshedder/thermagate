@@ -225,8 +225,8 @@ Diagram",label_en,label_de,type,unit,scale,values,increment,default,read,write,c
 0x066b,heating_support_power,4.4.5,Settings :: ISM,7.5.5,HG1,,,Heating support power,Leistung BIV,dec,kW,100,3-40,1,15,TRUE,TRUE,
 0x066d,heating_support_hysteresis,4.4.5,Settings :: ISM,7.5.5,HG1,,,Heating support hysteresis,HZU Hysterese,dec,K,10,2-15,1,5,TRUE,TRUE,
 0x066e,heating_support_max_temp,4.4.5,Settings :: ISM,7.5.5,HG1,,,Heating support max. temp.,HZU Max. Temperatur,dec,C,10,5-85,1,60,TRUE,TRUE,
-0x067e,min_pump_power,4.4.5,Settings :: ISM,7.5.5,HG1,,,Min. pump power,Min. Leistung Pumpe,dec,%,10,40-80,1,50,TRUE,TRUE,
-0x067f,max_pump_power,4.4.5,Settings :: ISM,7.5.5,HG1,,,Max. pump power,Max. Leistung Pumpe,dec,%,10,60-80,1,50,TRUE,TRUE,
+0x067e,max_pump_power,4.4.5,Settings :: ISM,7.5.5,HG1,,,Max. pump power,Max. Leistung Pumpe,i16,%,,60-80,1,50,TRUE,TRUE,
+0x067f,min_pump_power,4.4.5,Settings :: ISM,7.5.5,HG1,,,Min. pump power,Min. Leistung Pumpe,i16,%,,40-80,1,50,TRUE,TRUE,
 0xc0c4,outside_temp_sensor,4.5.2,Configuration :: Sensors,7.6.1,HG1,,,Outside temperature sensor,Außentemperaturfühler,enum16,,,OutsideTempSensor,,IntegratedSensor,TRUE,TRUE,
 0x0961,water_sensors,4.5.2,Configuration :: Sensors,7.6.1,HG1,,,Water sensors,Wassersensoren,i16,,,,,,TRUE,TRUE,"This parameter controls multiple settings https://github.com/ahermann86/fhemHPSU/issues/1
 Mix: outsidetemp Sensor"
