@@ -439,7 +439,7 @@ Mix: outsidetemp Sensor"
 0x06a4,runtime_pump,4.9.2,Statistics :: Total,7.10,HG1,,,"Runtime, pump",Laufzeit Pumpe,u16,h,,,1,,TRUE,FALSE,
 0x005e,hot_water_active,,,,HG1,,,DHW heating up active,Warmwasserbereitung aktiv,bool,,,,,,TRUE,FALSE,
 0x0661,VMIN_A1,,,,,,,Volume flow,Durchfluss (VMIN_A1),dec,l/h,,,,,TRUE,FALSE,
-0x0011,RAUMISTTEMP,,,,,,,Room temperature,Raum-Ist-Temperatur,dec,C,10,,,,TRUE,FALSE,-40 = Not Connected
+0x0011,room_temp,,,,HC1,HC2,,Room temperature,Raum-Ist-Temperatur,dec,C,10,,,,TRUE,FALSE,-40 = Not Connected
 0x0012,VERSTELLTE_RAUMSOLLTEMP,,,,,,,Room setpoint,Raum-Soll-Temperatur,dec,C,10,5-40,,,TRUE,FALSE,
 0x0103,AUFHEIZOPTIMIERUNG,,,,,,,eAUFHEIZOPTIMIERUNG,eAUFHEIZOPTIMIERUNG,i8,,,,,,TRUE,FALSE,
 0x0110,MAX_AUFHEIZVORVERLEGUNG,,,,,,,eMAX_AUFHEIZVORVERLEGUNG,eMAX_AUFHEIZVORVERLEGUNG,i16,,,,,,TRUE,FALSE,
@@ -454,7 +454,7 @@ Mix: outsidetemp Sensor"
 0x0699,WP_INNENGERAET,,,,,,,eWP_INNENGERAET,eWP_INNENGERAET,dec,,10,,,,TRUE,FALSE,
 0x069a,WP_AUSSENGERAET,,,,,,,eWP_AUSSENGERAET,eWP_AUSSENGERAET,dec,,10,,,,TRUE,FALSE,
 0x0a1f,ZEITMASTER,,,,,,,eZEITMASTER,eZEITMASTER,i8,,,,,,TRUE,FALSE,
-0x1388,FEHLER_AKTUELL,,,,,,,Current error,Aktueller Fehler,i16,,,,,,TRUE,FALSE,
+0x1388,current_error,,,,HG1,,,Current error,Aktueller Fehler,i16,,,,,,TRUE,FALSE,
 0x13b5,START_KUEHLEN_AUSSENTEMP_HZK0,,,,,,,Start T-Out Cooling,Untergrenze Außentemperatur für Kühlbetrieb,dec,C,10,,,,TRUE,FALSE,all devices return NULL
 0xc09d,VMIN_GCU,,,,,,,Volume flow,Durchfluss (VMIN_GCU),dec,,,,,,TRUE,FALSE,
 0xc0b1,SONDERFKT_SCHALTKONTAKT,,,,,,,eSONDERFKT_SCHALTKONTAKT,eSONDERFKT_SCHALTKONTAKT,dec,,10,,,,TRUE,FALSE,
