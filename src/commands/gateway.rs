@@ -24,10 +24,11 @@ use crate::{
     },
     catalog::{Catalog, param::Param as CatalogParam},
     commands::migrate_hass,
-    config::Config,
+    config::{Config, QueryConfig},
     history::{self, Recorder, Source},
     model::value::Value,
     mqtt::{self, Publisher},
+    selection::{self, Tier},
     web::{ParamInfo, ParamUpdate, run_server},
 };
 
@@ -301,14 +302,11 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         recorder: recorder.clone(),
     };
     info!(
-        "Publishing {} params to the MQTT broker at {}:{}",
-        config.params.iter().filter(|param| param.publish).count(),
-        config.mqtt.host,
-        config.mqtt.port
+        "Publishing to the MQTT broker at {}:{}",
+        config.mqtt.host, config.mqtt.port
     );
     let (publisher, commands) = Publisher::start(&config, can.watch_state()).await?;
     let publisher = Arc::new(publisher);
-    let devices = device_params(&config, &catalog);
     let (queries_tx, queries_rx) = mpsc::unbounded_channel();
     tokio::spawn(recv_params(
         params.clone(),
@@ -340,7 +338,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         can.clone(),
     ));
     let scanner = Arc::new(BusScanner::new(
-        devices,
+        config.query.clone(),
         can.clone(),
         catalog.clone(),
         publisher,
@@ -406,50 +404,50 @@ async fn read_device_months(params: Params, catalog: Arc<Catalog>) {
     }
 }
 
-/// The configured params of a device.
+/// The params a device reads: see `selection`.
 pub struct DeviceParams {
     pub device: Device,
-    /// The IDs of all its configured params.
+    /// The IDs of all its params.
     pub params: Vec<u16>,
     /// The IDs of its published params.
     pub published: Vec<u16>,
     pub queries: Vec<Query>,
 }
 
-/// The configured params by device, in the order of the config.
-fn device_params(config: &Config, catalog: &Catalog) -> Vec<DeviceParams> {
-    let mut devices: Vec<DeviceParams> = Vec::new();
-    for param in &config.params {
-        let id = catalog
-            .param_by_name(&param.param)
-            .expect("params are checked against the catalog")
-            .id;
-        let index = match devices.iter().position(|d| d.device == param.device) {
-            Some(index) => index,
-            None => {
-                devices.push(DeviceParams {
-                    device: param.device,
-                    params: Vec::new(),
-                    published: Vec::new(),
-                    queries: Vec::new(),
-                });
-                devices.len() - 1
-            }
+/// How far apart the first reads of the settings are: one pass at the start
+/// finds the changes made while thermagate wasn't running, without a burst
+const SETTINGS_SPACING: Duration = Duration::from_secs(1);
+
+impl DeviceParams {
+    pub fn new(device: Device, catalog: &Catalog, query: &QueryConfig) -> Self {
+        let mut params = Self {
+            device,
+            params: Vec::new(),
+            published: Vec::new(),
+            queries: Vec::new(),
         };
-        let device = &mut devices[index];
-        device.params.push(id);
-        if param.publish {
-            device.published.push(id);
-        }
-        if let Some(interval) = param.query_interval(&config.query) {
-            device.queries.push(Query {
-                device: param.device,
-                param: id,
-                interval,
+        let mut settings = 0;
+        for (param, tier) in selection::selection(catalog, device) {
+            params.params.push(param.id);
+            if tier.published() {
+                params.published.push(param.id);
+            }
+            let delay = if tier == Tier::Setting {
+                settings += 1;
+                SETTINGS_SPACING * settings
+            } else {
+                Duration::ZERO
+            };
+            params.queries.push(Query {
+                device,
+                param: param.id,
+                interval: tier.interval(query),
+                delay,
+                tier,
             });
         }
+        params
     }
-    devices
 }
 
 /// Fails if Home Assistant still has the entities of thermagate 0.2:
@@ -485,6 +483,9 @@ pub struct Query {
     pub device: Device,
     pub param: u16,
     pub interval: Duration,
+    /// How long after it arrives it is queried first
+    pub delay: Duration,
+    pub tier: Tier,
 }
 
 /// Queries every param at its interval, starting when it arrives. Requests
@@ -505,8 +506,8 @@ async fn query_params(
         tokio::select! {
             query = new.recv(), if open => match query {
                 Some(query) => {
+                    due.push(Reverse((Instant::now() + query.delay, queries.len())));
                     queries.push(query);
-                    due.push(Reverse((Instant::now(), queries.len() - 1)));
                 }
                 None => open = false,
             },
@@ -523,6 +524,11 @@ async fn query_params(
                     Err(GetError::Shutdown) => return,
                     Err(GetError::QueueFull) => {
                         warn!("Send queue is full")
+                    }
+                    // settings a device doesn't have are asked for again and again
+                    Err(GetError::Timeout) if query.tier == Tier::Setting => {
+                        debug!("Timeout while getting parameter {}.{param}", query.device);
+                        params.no_answer(query.device, param.into()).await;
                     }
                     Err(GetError::Timeout) => {
                         warn!("Timeout while getting parameter {}.{param}", query.device);
@@ -759,6 +765,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_are_read_one_after_the_other() {
+        let catalog = Catalog::load().unwrap();
+        let config = Config::from_toml("").unwrap();
+        let hg1 = DeviceParams::new(Device::HG1, &catalog, &config.query);
+        let delays: Vec<Duration> = hg1
+            .queries
+            .iter()
+            .filter(|q| q.tier == Tier::Setting)
+            .map(|q| q.delay)
+            .collect();
+        assert!(delays.len() > 100);
+        assert!(delays.windows(2).all(|w| w[1] == w[0] + SETTINGS_SPACING));
+        assert!(
+            hg1.queries
+                .iter()
+                .filter(|q| q.tier != Tier::Setting)
+                .all(|q| q.delay.is_zero())
+        );
+        let interval = |name: &str| {
+            let id = catalog.param_by_name(name).unwrap().id;
+            hg1.queries.iter().find(|q| q.param == id).unwrap().interval
+        };
+        assert_eq!(interval("mode"), Duration::from_secs(10));
+        assert_eq!(interval("volume_flow"), Duration::from_secs(30));
+        assert_eq!(interval("hot_water_hysteresis"), Duration::from_secs(3600));
+        assert!(
+            hg1.published
+                .contains(&catalog.param_by_name("operating_mode").unwrap().id)
+        );
+        assert!(
+            !hg1.published
+                .contains(&catalog.param_by_name("hot_water_hysteresis").unwrap().id)
+        );
+    }
+
+    #[test]
     fn param_json() {
         let json = |p: Param| serde_json::to_string(&p).unwrap();
         assert_eq!(json(Param::Loading), r#""Loading""#);
@@ -923,13 +965,10 @@ mod tests {
             async move { params.values.lock().await["hg1"][&param.name].clone() }
         };
         assert!(matches!(state(&params).await, Param::NoAnswer));
-        params
-            .values
-            .lock()
-            .await
-            .get_mut("hg1")
-            .unwrap()
-            .insert(param.name, Param::Value(None, SystemTime::now(), [0x80, 0x00]));
+        params.values.lock().await.get_mut("hg1").unwrap().insert(
+            param.name,
+            Param::Value(None, SystemTime::now(), [0x80, 0x00]),
+        );
         params.no_answer(Device::HG1, param.into()).await;
         assert!(matches!(state(&params).await, Param::Value(None, ..)));
     }

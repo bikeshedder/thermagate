@@ -14,7 +14,7 @@
   "historyLoading": "Verlauf wird geladen",
   "historyError": "Der Verlauf konnte nicht geladen werden",
   "historyDisabled": "Das Gateway führt keinen Verlauf ([history] ist in seiner Konfiguration abgeschaltet).",
-  "notRecorded": "Nicht aufgezeichnet: Trag ihn in [[params]] der Gateway-Konfiguration ein, um seinen Verlauf zu behalten.",
+  "notRecorded": "Nicht aufgezeichnet: Das Gateway behält nur den Verlauf der Werte aus den Menüs Information und Statistik.",
   "noChanges": "Noch keine Änderungen aufgezeichnet.",
   "noStateChanges": "Keine Änderungen in den letzten 24 Stunden.",
   "last24h": "Letzte 24 Stunden",

@@ -5,7 +5,7 @@
   "off": "Aus",
   "timeRange": "{$start} – {$end}",
   "unread": "Noch nicht gelesen",
-  "unreadHint": "Noch nicht gelesen: Das Gateway liest einen Parameter, wenn eine Seite ihn zeigt, die Parameter in [[params]] seiner Konfiguration und alle, nach denen ein Gerät am Bus fragt.",
+  "unreadHint": "Noch nicht gelesen: Das Gateway liest einen Parameter, wenn eine Seite ihn zeigt, die Werte und Einstellungen, die es selbst auswählt, und alle, nach denen ein Gerät am Bus fragt.",
   "noAnswer": "Keine Antwort",
   "noAnswerHint": "Keine Antwort: Das Gerät hat nicht geantwortet, als nach diesem Parameter gefragt wurde."
 }

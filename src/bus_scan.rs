@@ -20,7 +20,7 @@ use tokio::{
     sync::{Mutex, mpsc, watch},
     time::sleep,
 };
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     can::{
@@ -29,9 +29,10 @@ use crate::{
     },
     catalog::{Catalog, param::Param as CatalogParam},
     commands::gateway::{DeviceParams, Param, Params, Query},
+    config::QueryConfig,
     model::value::Value,
     mqtt::Publisher,
-    web,
+    selection, web,
 };
 
 /// How long to wait for an answer, like the RoCon does.
@@ -100,27 +101,26 @@ pub enum ScanError {
     Shutdown,
 }
 
-/// Scans the bus and activates the configured params of the found devices.
+/// Scans the bus and activates the params of the found devices.
 pub struct BusScanner {
     can: Arc<CanDriver>,
     catalog: Arc<Catalog>,
     publisher: Arc<Publisher>,
     params: Params,
     queries: mpsc::UnboundedSender<Query>,
+    query: QueryConfig,
     /// Held during a scan, so scans don't overlap.
     inner: Mutex<Inner>,
     state: watch::Sender<ScanState>,
 }
 
 struct Inner {
-    /// The configured params of the devices that weren't found yet.
-    pending: BTreeMap<u16, DeviceParams>,
     devices: BTreeMap<u16, ScannedDevice>,
 }
 
 impl BusScanner {
     pub fn new(
-        devices: Vec<DeviceParams>,
+        query: QueryConfig,
         can: Arc<CanDriver>,
         catalog: Arc<Catalog>,
         publisher: Arc<Publisher>,
@@ -128,27 +128,26 @@ impl BusScanner {
         queries: mpsc::UnboundedSender<Query>,
     ) -> Self {
         let mut inner = Inner {
-            pending: BTreeMap::new(),
             devices: BTreeMap::new(),
         };
-        for device in devices {
-            let id = device.device.id();
+        // the heat pump's own devices are expected; external mixers show up
+        // when they are found
+        for device in selection::BUILT_IN {
             inner.devices.insert(
-                id,
+                device.id(),
                 ScannedDevice {
-                    device: device.device.into(),
-                    status: if device.device.is_scanned() {
+                    device: device.into(),
+                    status: if device.is_scanned() {
                         DeviceStatus::Missing
                     } else {
                         DeviceStatus::NotScanned
                     },
                     module_id: None,
                     sw_version: None,
-                    params: device.params.len(),
+                    params: selection::selection(&catalog, device).len(),
                     active: false,
                 },
             );
-            inner.pending.insert(id, device);
         }
         let state = ScanState {
             devices: inner.devices.values().cloned().collect(),
@@ -160,19 +159,20 @@ impl BusScanner {
             publisher,
             params,
             queries,
+            query,
             inner: Mutex::new(inner),
             state: watch::channel(state).0,
         }
     }
 
-    /// Activates the configured devices that aren't scanned, then scans
+    /// Activates the expected devices that aren't scanned, then scans
     /// the bus until HG1, the heat pump itself, answers: if it doesn't, the
     /// heat pump isn't ready yet.
     pub async fn start(self: Arc<Self>) {
         {
             let mut inner = self.inner.lock().await;
             let not_scanned: Vec<_> = inner
-                .pending
+                .devices
                 .keys()
                 .copied()
                 .filter(|id| !Device::from(*id).is_scanned())
@@ -213,8 +213,8 @@ impl BusScanner {
         self.state.subscribe()
     }
 
-    /// Scans the bus and activates the configured params of the devices
-    /// found for the first time.
+    /// Scans the bus and activates the params of the devices found for the
+    /// first time.
     pub async fn scan(&self) -> Result<ScanState, ScanError> {
         let mut inner = self.inner.lock().await;
         if *self.can.watch_state().borrow() != BusState::Connected {
@@ -229,20 +229,9 @@ impl BusScanner {
     }
 
     async fn scan_bus(&self, inner: &mut Inner) -> Result<(), ScanError> {
-        let configured = inner
-            .pending
-            .keys()
-            .map(|id| Device::from(*id))
-            .filter(|device| device.is_scanned());
-        let mut addresses: Vec<Device> = scanned_addresses().collect();
-        for device in configured.collect::<Vec<_>>() {
-            if !addresses.contains(&device) {
-                addresses.push(device);
-            }
-        }
         let module_id = self.param(MODULE_ID);
         let mut answered = Vec::new();
-        for device in addresses {
+        for device in scanned_addresses() {
             if let Some(value) = self.get(device, module_id).await? {
                 answered.push((device, value));
             }
@@ -283,10 +272,8 @@ impl BusScanner {
                     sw_version.as_deref().unwrap_or("unknown"),
                 );
             }
-            if inner.pending.contains_key(&id) {
+            if !inner.devices[&id].active {
                 self.activate(inner, id, sw_version).await;
-            } else if !known && !inner.devices[&id].active {
-                info!("{device} has no configured params");
             }
         }
         let answered: Vec<u16> = answered.iter().map(|(device, _)| device.id()).collect();
@@ -335,11 +322,13 @@ impl BusScanner {
             .expect("the catalog has the params of the bus scan")
     }
 
-    /// Queries and publishes the configured params of the device `id`.
+    /// Queries and publishes the params of the device `id`.
     async fn activate(&self, inner: &mut Inner, id: u16, sw_version: Option<String>) {
-        let Some(device) = inner.pending.remove(&id) else {
+        let device = DeviceParams::new(Device::from(id), &self.catalog, &self.query);
+        if device.params.is_empty() {
+            debug!("{} has no params of its own", device.device);
             return;
-        };
+        }
         let published: Vec<_> = device
             .published
             .iter()
@@ -363,10 +352,12 @@ impl BusScanner {
                 values.entry(param.name).or_insert(Param::Loading);
             }
         }
+        let count = device.params.len();
         for query in device.queries {
             let _ = self.queries.send(query);
         }
         if let Some(scanned) = inner.devices.get_mut(&id) {
+            scanned.params = count;
             scanned.active = true;
         }
     }

@@ -504,10 +504,13 @@ mod tests {
         bus: watch::Sender<BusState>,
     }
 
+    /// Starts a publisher with the config `toml`, whose `[[params]]` tables
+    /// (`device`, `param`, `publish`) list the published params
     async fn start(toml: &str) -> Running {
-        let config = Config::from_toml(toml).unwrap();
+        let mut table: toml::Table = toml.parse().unwrap();
+        let params = table.remove("params");
+        let config = Config::from_toml(&table.to_string()).unwrap();
         let catalog = Catalog::load().unwrap();
-        config.check_params(&catalog).unwrap();
         let broker = MemoryBroker::new();
         let settings = Settings::memory(&broker).home_assistant_config(&config.home_assistant);
         let (bus, bus_state) = watch::channel(BusState::Connecting);
@@ -515,14 +518,17 @@ mod tests {
             .await
             .unwrap();
         let mut by_device: Vec<(Device, Vec<&Param>)> = Vec::new();
-        for param in config.params.iter().filter(|param| param.publish) {
-            let catalog_param = catalog.param_by_name(&param.param).unwrap();
-            match by_device
-                .iter_mut()
-                .find(|(device, _)| *device == param.device)
-            {
+        for param in params.iter().flat_map(|p| p.as_array().unwrap()) {
+            if param.get("publish").and_then(|v| v.as_bool()) == Some(false) {
+                continue;
+            }
+            let device: Device = param["device"].as_str().unwrap().parse().unwrap();
+            let catalog_param = catalog
+                .param_by_name(param["param"].as_str().unwrap())
+                .unwrap();
+            match by_device.iter_mut().find(|(d, _)| *d == device) {
                 Some((_, params)) => params.push(catalog_param),
-                None => by_device.push((param.device, vec![catalog_param])),
+                None => by_device.push((device, vec![catalog_param])),
             }
         }
         for (device, params) in by_device {

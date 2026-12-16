@@ -43,23 +43,20 @@ The default configuration file can also be found in the sources: [`src/config/de
 
 ### Params
 
-The `[[params]]` list in the configuration decides which params thermagate publishes to MQTT and announces to Home Assistant, and how often it queries them:
+thermagate picks the params itself, for every device it finds:
+
+- **Values**: everything in the RoCon's Information menus, Statistics :: Total and the start screen, plus `current_error`, `room_temp` and `hot_water_active`. They are read every `[query] interval` (`mode` and `status_compressor` every 10 s, so compressor starts and defrosts are counted), kept in the history and published to MQTT and Home Assistant as sensors.
+- **Settings**: every other readable param that can be written. They are read every `[query] settings_interval`, so changes made while thermagate wasn't running are found; a change made on the bus (the RoCon's control panel) is seen right away. Their changes are logged. A few of them are published as controls and read like values: `operating_mode`, the room and hot water temperature targets, `reduce_room_temp`, `room_temp_absent`, `load_hot_water`, `party` and `absent`.
+
+Params that only repeat another one (`v`, `t_r`, `t_dhw`) aren't read.
 
 ```toml
 [query]
-interval = 30           # default query interval in seconds
-
-[[params]]
-device = "HG1"          # device on the CAN bus
-param = "outside_temp"  # param name, see data/params.csv
-interval = 60           # query interval in seconds; 0: never query, only publish values seen on the bus
-publish = true          # publish to MQTT and Home Assistant (default)
-record = true           # keep its statistics in the history (default)
+interval = 30            # values, in seconds
+settings_interval = 3600 # settings, in seconds
 ```
 
-A `[[params]]` list in your `config.toml` replaces the default one completely.
-
-At startup thermagate scans the bus like the RoCon's bus scan: it asks every heat generator (`HG1`–`HG8`, "Kesselmodul"), mixer module (`HCM1`–`HCM15`, "Mischermodul") and operating module (`HC1`–`HC15`, "Bedienmodul") address for its module ID. Only the params of devices that answer are queried and published; other devices, like `Outdoor`, are always used. If `HG1` doesn't answer, the heat pump isn't ready yet, and thermagate scans again every 30 seconds. Found devices are kept. The "Bus scan" page of the web interface shows the result and scans again on request (`POST /api/v1/bus_scan`), e.g. after adding a module.
+At startup thermagate scans the bus like the RoCon's bus scan: it asks every heat generator (`HG1`–`HG8`, "Kesselmodul"), mixer module (`HCM1`–`HCM15`, "Mischermodul") and operating module (`HC1`–`HC15`, "Bedienmodul") address for its module ID. Only the params of devices that answer are queried and published; `Outdoor` isn't scanned and is always used. External mixers (`HC2`/`HCM2` and up) get the mixer params. If `HG1` doesn't answer, the heat pump isn't ready yet, and thermagate scans again every 30 seconds. Found devices are kept. The "Bus scan" page of the web interface shows the result and scans again on request (`POST /api/v1/bus_scan`), e.g. after adding a module.
 
 ## MQTT topics
 
@@ -84,8 +81,8 @@ Write sparingly. The devices keep their settings in memory that wears with every
 thermagate keeps a history in an SQLite database (`[history] path`, default `thermagate.db` in the working directory):
 
 - **Settings changes**: every change of a writable param, with the old and the new value and who made it: the web interface, Home Assistant, another device on the bus (the RoCon's control panel), or `detected` (changed while nobody was watching, e.g. while thermagate wasn't running).
-- **Statistics** of the recorded `[[params]]`: min, average and max per minute (kept 14 days), per 5 minutes (kept a year) and per hour (kept forever) of measurements; the transitions of states (`mode`, `status_compressor`); the values of counters (energy, run times).
-- **Derived values**, recorded like measurements: `delta_t` (supply − return, while water flows), `heat_power` (volume flow × delta T), `feed_deviation` (supply − target while heating), `hc2_feed_deviation` (mixer circuit). Their inputs must be queried, else they are skipped with a warning.
+- **Statistics** of the values: min, average and max per minute (kept 14 days), per 5 minutes (kept a year) and per hour (kept forever) of measurements; the transitions of states (`mode`, `status_compressor`); the values of counters (energy, run times).
+- **Derived values**, recorded like measurements: `delta_t` (supply − return, while water flows), `heat_power` (volume flow × delta T), `feed_deviation` (supply − target while heating), `hc2_feed_deviation` (mixer circuit). 
 - **The heat pump's monthly statistics**, read once a day, so they are kept beyond its 12 months.
 
 ```toml
@@ -152,7 +149,7 @@ This version changes the configuration file, the MQTT topics and the Home Assist
 
 `thermagate gateway` refuses to start while old entities are still on the broker. Things to know:
 
-- thermagate 0.2 announced every param it saw on the bus. Only the params in `[[params]]` come back; `migrate-hass` lists the others, so you can add them first.
+- thermagate 0.2 announced every param it saw on the bus. Only the values and the controls listed under [Params](#params) come back; `migrate-hass` lists the others.
 - On/off params (e.g. `status_compressor`) become `binary_sensor.*` entities. Their old `sensor.*` history stays, but doesn't continue.
 - Entity IDs you renamed in Home Assistant aren't kept.
 

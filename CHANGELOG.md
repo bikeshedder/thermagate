@@ -32,8 +32,13 @@ history: see "Upgrading from thermagate 0.2" in the README.
   statistics; energy counters work in the Energy dashboard. Settings
   (writable params) keep their history but get no statistics. On/off params
   are `binary_sensor.*`.
-- Only the params configured in `[[params]]` are published, each with its
-  own query interval. Params seen on the bus are no longer announced.
+- thermagate picks the params itself: the values of the Information and
+  statistics menus (plus `current_error` and `room_temp`) are read every
+  `[query] interval`, recorded and published as sensors; the settings are
+  read every `[query] settings_interval` (default: an hour) and their
+  changes logged; a few settings are published as controls (operating
+  mode, temperature targets, 1× hot water, party, absent). `[[params]]` is
+  gone. Params seen on the bus are no longer announced.
 - New configuration layout: `[device]`, `[mqtt]` and `[home_assistant]`.
   `thermagate check-config` lists what moved.
 - Rust 1.100 is required.
@@ -71,8 +76,7 @@ history: see "Upgrading from thermagate 0.2" in the README.
   Derived values (delta T, heat output, deviation from the supply target)
   get statistics of their own. The heat pump's monthly statistics are kept
   beyond its 12 months. Samples are collected in RAM and written every
-  15 minutes, which spares SD cards. `record = false` in `[[params]]` leaves
-  a param out. The web API serves series, transitions, daily summaries
+  15 minutes, which spares SD cards. The web API serves series, transitions, daily summaries
   (compressor starts and run time, defrosts, hot water cycles, energy, COP)
   and the settings log below `/api/v1/history` and `/api/v1/settings_log`.
 

@@ -33,9 +33,15 @@ client_id = "thermagate"
 # gives `sensor.altherma_hg1_outside_temp`. Default: the device ID.
 # entity_id_prefix = "thermagate"
 
+# thermagate picks the params itself: the values of the Information and
+# statistics menus are read every `interval` and kept in the history; the
+# settings are read every `settings_interval`, to see changes made while
+# thermagate wasn't running (changes made on the bus are seen right away).
 [query]
-# Default query interval of the params, in seconds.
+# How often the values are read, in seconds.
 interval = 30
+# How often the settings are read, in seconds.
+settings_interval = 3600
 # How long to wait for an answer, in seconds.
 timeout = 0.1
 # A page of the web UI reads its params again when their value is older than
@@ -46,7 +52,7 @@ max_age = 60
 write_settle = 0.5
 
 # The built-in history: a log of settings changes and statistics of the
-# recorded params (min/avg/max per minute, 5 minutes and hour, transitions,
+# values (min/avg/max per minute, 5 minutes and hour, transitions,
 # counters), in SQLite. Samples are collected in RAM and written once per
 # `flush_interval`, which spares SD cards.
 [history]
@@ -65,218 +71,3 @@ max_skew = 20
 # forever.
 retention_1m = 14
 retention_5m = 365
-
-# The params that are published to MQTT and announced to Home Assistant.
-#
-# [[params]]
-# device = "HG1"          # device on the CAN bus
-# param = "outside_temp"  # param name, see `data/params.csv`
-# interval = 60           # query interval in seconds; default: [query] interval;
-#                         # 0: never query, only publish values seen on the bus
-# publish = true          # publish to MQTT and Home Assistant; default: true
-# record = true           # keep its statistics in the history; default: true
-
-[[params]]
-device = "HG1"
-param = "outside_temp"
-
-[[params]]
-device = "Outdoor"
-param = "status_compressor"
-interval = 10
-
-[[params]]
-device = "HG1"
-param = "operating_mode"
-
-[[params]]
-device = "HC2"
-param = "operating_mode"
-
-[[params]]
-device = "HG1"
-param = "v"
-record = false  # the same value as another param
-
-[[params]]
-device = "HG1"
-param = "t_r"
-record = false  # the same value as another param
-
-[[params]]
-device = "HG1"
-param = "t_dhw"
-record = false  # the same value as another param
-
-[[params]]
-device = "HG1"
-param = "t_au"
-
-[[params]]
-device = "HG1"
-param = "mode"
-interval = 10
-
-[[params]]
-device = "HG1"
-param = "external_request"
-
-[[params]]
-device = "HG1"
-param = "room_thermostat_interlink"
-
-[[params]]
-device = "HG1"
-param = "quiet_mode"
-
-[[params]]
-device = "HG1"
-param = "status_heating_support"
-
-[[params]]
-device = "Outdoor"
-param = "status_heat_circulation_pump"
-
-[[params]]
-device = "Outdoor"
-param = "pwm_pump"
-
-[[params]]
-device = "HG1"
-param = "buh_current_output"
-
-[[params]]
-device = "HG1"
-param = "mix_3uvdhw"
-
-[[params]]
-device = "HG1"
-param = "mix_3uvb1"
-
-[[params]]
-device = "HG1"
-param = "feed_temperature_current"
-
-[[params]]
-device = "HG1"
-param = "feed_temperature_target"
-
-[[params]]
-device = "HC1"
-param = "average_outside_temp"
-
-[[params]]
-device = "HC2"
-param = "average_outside_temp"
-
-[[params]]
-device = "HG1"
-param = "hot_water_temp_current"
-
-[[params]]
-device = "HG1"
-param = "hot_water_temp_target"
-
-[[params]]
-device = "HG1"
-param = "return_flow_temp"
-
-[[params]]
-device = "HCM2"
-param = "feed_temp_hc_current"
-
-[[params]]
-device = "HC1"
-param = "feed_temp_hc_target"
-
-[[params]]
-device = "HC2"
-param = "feed_temp_hc_target"
-
-[[params]]
-device = "HG1"
-param = "feed_temp_phx"
-
-[[params]]
-device = "HG1"
-param = "feed_temp_buh"
-
-[[params]]
-device = "HG1"
-param = "outdoor_temp_opt"
-
-[[params]]
-device = "HG1"
-param = "refrigerant_temp"
-
-[[params]]
-device = "HG1"
-param = "volume_flow"
-
-[[params]]
-device = "HG1"
-param = "water_pressure"
-
-[[params]]
-device = "HCM2"
-param = "mixer_pump_status"
-
-[[params]]
-device = "HC2"
-param = "mixer_pump_pwm"
-
-[[params]]
-device = "HCM2"
-param = "mixer_info_1"
-record = false  # meaning unknown
-
-[[params]]
-device = "HCM2"
-param = "mixer_info_2"
-record = false  # meaning unknown
-
-[[params]]
-device = "HCM2"
-param = "mixer_info_3"
-record = false  # meaning unknown
-
-[[params]]
-device = "HCM2"
-param = "mixer_info_4"
-record = false  # meaning unknown
-
-[[params]]
-device = "HG1"
-param = "energy_hp_cooling"
-
-[[params]]
-device = "HG1"
-param = "energy_hp_heating"
-
-[[params]]
-device = "HG1"
-param = "energy_hot_water"
-
-[[params]]
-device = "HG1"
-param = "energy_hp_total"
-
-[[params]]
-device = "HG1"
-param = "energy_electrical"
-
-[[params]]
-device = "HG1"
-param = "energy_ext_hot_water"
-
-[[params]]
-device = "HG1"
-param = "energy_ext_heating"
-
-[[params]]
-device = "HG1"
-param = "runtime_compressor"
-
-[[params]]
-device = "HG1"
-param = "runtime_pump"

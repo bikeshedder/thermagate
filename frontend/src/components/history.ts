@@ -13,7 +13,7 @@ export type SettingChange = { t: number; old: Value | null; new: Value | null; s
  * - settings: every change of a writable param
  * - series: min/avg/max per bucket of a recorded measurement – `[t, avg, min, max]`, t in unix seconds
  * - states: the changes of a recorded on/off or enum param (null: unknown, the gateway wasn't running)
- * - notRecorded: nothing, it isn't in the configuration's [[params]]
+ * - notRecorded: nothing: the gateway records only the values of the Information and statistics menus
  * - disabled: the gateway keeps no history at all
  */
 export type History =

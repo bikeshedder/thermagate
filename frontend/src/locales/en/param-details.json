@@ -14,7 +14,7 @@
   "historyLoading": "Loading the history",
   "historyError": "The history couldn't be loaded",
   "historyDisabled": "The gateway keeps no history ([history] is disabled in its configuration).",
-  "notRecorded": "Not recorded: add it to [[params]] in the gateway's configuration to keep its history.",
+  "notRecorded": "Not recorded: the gateway keeps the history of the values of the Information and statistics menus only.",
   "noChanges": "No changes recorded yet.",
   "noStateChanges": "No changes in the last 24 hours.",
   "last24h": "Last 24 hours",

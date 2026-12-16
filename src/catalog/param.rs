@@ -4,8 +4,12 @@ use internment::Intern;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use crate::model::{
-    r#enum::EnumVariant, string::MultilingualString, time::Time, time_range::TimeRange, unit::Unit,
+use crate::{
+    can::device::Device,
+    model::{
+        r#enum::EnumVariant, string::MultilingualString, time::Time, time_range::TimeRange,
+        unit::Unit,
+    },
 };
 
 #[derive(Debug, Serialize)]
@@ -16,6 +20,15 @@ pub struct Param {
     pub read: bool,
     pub write: bool,
     pub r#type: ParamType,
+    /// The menu of the RoCon it is in, e.g. `Information :: Values`
+    #[serde(skip)]
+    pub menu_title: String,
+    /// The built-in device that has it (HG1, HC1, Outdoor)
+    #[serde(skip)]
+    pub device: Option<Device>,
+    /// HC2 or HCM2 if every external mixer has it
+    #[serde(skip)]
+    pub mixer_device: Option<Device>,
 }
 
 impl Param {

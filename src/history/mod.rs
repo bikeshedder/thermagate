@@ -26,6 +26,7 @@ use crate::{
     },
     config::Config,
     model::{unit::Unit, value::Value},
+    selection,
 };
 
 pub mod buffer;
@@ -71,7 +72,7 @@ pub enum Kind {
 }
 
 /// The controllers' clock: writable, but it changes by itself
-const CLOCK: &[&str] = &[
+pub const CLOCK: &[&str] = &[
     "date_day",
     "date_month",
     "date_year",
@@ -257,15 +258,12 @@ pub fn start(config: &Config, catalog: Arc<Catalog>) -> Result<(Recorder, Histor
     let tz = history.time_zone()?;
     let mut recorded = HashSet::new();
     let mut queried = HashSet::new();
-    for param in &config.params {
-        let Some(id) = catalog.param_by_name(&param.param).map(|p| p.id) else {
-            continue;
-        };
-        if param.record {
-            recorded.insert((param.device, id));
-        }
-        if param.query_interval(&config.query).is_some() {
-            queried.insert((param.device, id));
+    for device in selection::devices() {
+        for (param, tier) in selection::selection(&catalog, device) {
+            if tier.recorded() {
+                recorded.insert((device, param.id));
+            }
+            queried.insert((device, param.id));
         }
     }
     let (pairer, disabled) = derived::Pairer::new(&catalog, &queried);

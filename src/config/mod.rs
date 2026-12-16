@@ -1,5 +1,4 @@
 use std::{
-    collections::HashSet,
     net::SocketAddr,
     path::{Path, PathBuf},
     time::Duration,
@@ -13,8 +12,6 @@ use heinzel_sdk::{DeviceConfig, HomeAssistantConfig, mqtt::Options};
 use serde::{Deserialize, Serialize};
 use serde_with::{DurationSecondsWithFrac, serde_as};
 use thiserror::Error;
-
-use crate::{can::device::Device, catalog::Catalog};
 
 pub const DEFAULT_CONFIG: &str = include_str!("default.toml");
 
@@ -31,8 +28,6 @@ pub struct Config {
     pub home_assistant: HomeAssistantConfig,
     pub query: QueryConfig,
     pub history: HistoryConfig,
-    #[serde(default)]
-    pub params: Vec<ParamConfig>,
 }
 
 impl Config {
@@ -62,31 +57,12 @@ impl Config {
             .map_err(|e| ConfigError::Invalid(Box::new(e)))
     }
 
-    /// Checks the config against the catalog and the system: see
-    /// `check_params`; the history's time zone must exist.
-    pub fn check(&self, catalog: &Catalog) -> Result<(), ConfigError> {
-        self.check_params(catalog)?;
+    /// Checks the config against the system: the history's time zone must
+    /// exist.
+    pub fn check(&self) -> Result<(), ConfigError> {
         self.history
             .time_zone()
             .map_err(|e| ConfigError::TimeZone(Box::new(e)))?;
-        Ok(())
-    }
-
-    /// Checks the params against the catalog: they must exist and be
-    /// configured only once per device.
-    pub fn check_params(&self, catalog: &Catalog) -> Result<(), ConfigError> {
-        let mut seen = HashSet::new();
-        for param in &self.params {
-            if catalog.param_by_name(&param.param).is_none() {
-                return Err(ConfigError::UnknownParam(param.param.clone()));
-            }
-            if !seen.insert((param.device, param.param.as_str())) {
-                return Err(ConfigError::DuplicateParam(
-                    param.device.to_string(),
-                    param.param.clone(),
-                ));
-            }
-        }
         Ok(())
     }
 }
@@ -119,7 +95,7 @@ const MOVED_KEYS: &[(&[&str], &str)] = &[
     ),
     (
         &["query", "params"],
-        "`[query] params` is now a list of `[[params]]` tables with `device` and `param` (see `thermagate default-config`)",
+        "`[query] params` is gone: thermagate picks the params itself",
     ),
 ];
 
@@ -209,9 +185,13 @@ pub struct CanConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueryConfig {
-    /// Default query interval of the params.
+    /// How often the values (Information and statistics menus) are read.
     #[serde_as(as = "DurationSecondsWithFrac")]
     pub interval: Duration,
+    /// How often the settings are read, to see changes made while
+    /// thermagate wasn't running.
+    #[serde_as(as = "DurationSecondsWithFrac")]
+    pub settings_interval: Duration,
     #[serde(default = "default_timeout")]
     #[serde_as(as = "DurationSecondsWithFrac")]
     pub timeout: Duration,
@@ -271,36 +251,6 @@ impl HistoryConfig {
     }
 }
 
-/// A param to publish and query.
-#[serde_as]
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ParamConfig {
-    pub device: Device,
-    pub param: String,
-    /// Query interval; the default interval if unset; zero: never query.
-    #[serde(default)]
-    #[serde_as(as = "Option<DurationSecondsWithFrac>")]
-    pub interval: Option<Duration>,
-    /// Publish to MQTT and Home Assistant. Default: `true`.
-    #[serde(default = "yes")]
-    pub publish: bool,
-    /// Keep its statistics in the history. Default: `true`.
-    #[serde(default = "yes")]
-    pub record: bool,
-}
-
-impl ParamConfig {
-    /// The query interval, `None` if the param isn't queried.
-    pub fn query_interval(&self, query: &QueryConfig) -> Option<Duration> {
-        Some(self.interval.unwrap_or(query.interval)).filter(|interval| !interval.is_zero())
-    }
-}
-
-fn yes() -> bool {
-    true
-}
-
 #[derive(Error, Debug)]
 pub enum ConfigError {
     #[error("Cannot read {0}: {1}")]
@@ -312,10 +262,6 @@ pub enum ConfigError {
     Outdated(Vec<String>),
     #[error("Invalid config: {0}")]
     Invalid(#[source] Box<figment::Error>),
-    #[error("Unknown param in config: {0}")]
-    UnknownParam(String),
-    #[error("Param {1} of device {0} is configured twice")]
-    DuplicateParam(String, String),
     #[error("Unknown time zone in [history] timezone: {0}")]
     TimeZone(#[source] Box<jiff::Error>),
 }
@@ -333,91 +279,20 @@ mod tests {
         let config = load("").unwrap();
         assert_eq!(config.device.id.as_str(), "thermagate");
         assert!(config.home_assistant.enabled);
-        assert_eq!(config.params.len(), 49);
-        assert!(config.params.iter().all(|p| p.publish));
-        config.check(&Catalog::load().unwrap()).unwrap();
+        assert_eq!(config.query.settings_interval, Duration::from_secs(3600));
+        config.check().unwrap();
         assert!(config.history.enabled);
         assert_eq!(config.history.flush_interval, Duration::from_secs(900));
         assert_eq!(config.history.retention_1m, 14);
         assert_eq!(config.history.retention_5m, 365);
-        let unrecorded: Vec<&str> = config
-            .params
-            .iter()
-            .filter(|p| !p.record)
-            .map(|p| p.param.as_str())
-            .collect();
-        assert_eq!(
-            unrecorded,
-            [
-                "v",
-                "t_r",
-                "t_dhw",
-                "mixer_info_1",
-                "mixer_info_2",
-                "mixer_info_3",
-                "mixer_info_4"
-            ]
-        );
-    }
-
-    #[test]
-    fn params_with_interval_and_publish() {
-        let config = load(
-            "[[params]]\ndevice = \"HG1\"\nparam = \"outside_temp\"\ninterval = 60\n\
-             [[params]]\ndevice = \"HC1\"\nparam = \"outside_temp\"\ninterval = 0\npublish = false\n",
-        )
-        .unwrap();
-        assert_eq!(config.params.len(), 2, "replaces the default params");
-        let [hg1, hc1] = &config.params[..] else {
-            unreachable!()
-        };
-        assert_eq!(
-            hg1.query_interval(&config.query),
-            Some(Duration::from_secs(60))
-        );
-        assert!(hg1.publish);
-        assert_eq!(hc1.query_interval(&config.query), None);
-        assert!(!hc1.publish);
-    }
-
-    #[test]
-    fn default_interval() {
-        let config = load("[[params]]\ndevice = \"HG1\"\nparam = \"outside_temp\"\n").unwrap();
-        assert_eq!(
-            config.params[0].query_interval(&config.query),
-            Some(Duration::from_secs(30))
-        );
-    }
-
-    #[test]
-    fn unknown_and_duplicate_params() {
-        let catalog = Catalog::load().unwrap();
-        let config = load("[[params]]\ndevice = \"HG1\"\nparam = \"nope\"\n").unwrap();
-        assert!(matches!(
-            config.check_params(&catalog),
-            Err(ConfigError::UnknownParam(_))
-        ));
-        let config = load(
-            "[[params]]\ndevice = \"HG1\"\nparam = \"outside_temp\"\n\
-             [[params]]\ndevice = \"HG1\"\nparam = \"outside_temp\"\n",
-        )
-        .unwrap();
-        assert!(matches!(
-            config.check_params(&catalog),
-            Err(ConfigError::DuplicateParam(..))
-        ));
     }
 
     #[test]
     fn history_time_zone() {
-        let catalog = Catalog::load().unwrap();
         let config = load("[history]\ntimezone = \"Europe/Berlin\"\n").unwrap();
-        config.check(&catalog).unwrap();
+        config.check().unwrap();
         let config = load("[history]\ntimezone = \"Mars/Olympus\"\n").unwrap();
-        assert!(matches!(
-            config.check(&catalog),
-            Err(ConfigError::TimeZone(_))
-        ));
+        assert!(matches!(config.check(), Err(ConfigError::TimeZone(_))));
     }
 
     #[test]

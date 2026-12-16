@@ -14,6 +14,7 @@ use tracing::info;
 use crate::{
     catalog::{Catalog, param::ParamType},
     config::Config,
+    selection,
 };
 
 /// How long to wait for more retained messages after the last one.
@@ -152,13 +153,12 @@ pub struct Plan {
 }
 
 pub fn plan(config: &Config, catalog: &Catalog, entities: &[LegacyEntity]) -> Plan {
-    let published: HashSet<(String, u16)> = config
-        .params
-        .iter()
-        .filter(|param| param.publish)
-        .filter_map(|param| {
-            let id = catalog.param_by_name(&param.param)?.id;
-            Some((param.device.key(), id))
+    let published: HashSet<(String, u16)> = selection::devices()
+        .flat_map(|device| {
+            selection::selection(catalog, device)
+                .into_iter()
+                .filter(|(_, tier)| tier.published())
+                .map(move |(param, _)| (device.key(), param.id))
         })
         .collect();
     let root = config.device.id.as_str();
@@ -238,8 +238,8 @@ pub async fn cmd(
     }
     if !plan.not_published.is_empty() {
         println!(
-            "\nThese entities won't come back, because their params aren't in `[[params]]` of the \
-             config. Add them before starting the gateway to keep them:"
+            "\nThese entities won't come back: thermagate publishes the values of the Information \
+             and statistics menus and a few settings as controls, but not these:"
         );
         for entity_id in &plan.not_published {
             println!("  {entity_id}");

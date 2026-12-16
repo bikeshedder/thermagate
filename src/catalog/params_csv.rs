@@ -5,6 +5,7 @@ use num_traits::Num;
 use serde::{Deserialize, Deserializer, de};
 
 use crate::{
+    can::device::Device,
     catalog::param::{EnumParam, I8Param, I16Param, TimeParam, TimeRangeParam, U16Param},
     model::{
         r#enum::EnumVariant, string::MultilingualString, time::Time, time_range::TimeRange,
@@ -33,18 +34,10 @@ enum TypeName {
 }
 
 #[derive(Debug, serde::Deserialize)]
-enum Device {
-    HG1,
-    HC1,
-    HC2,
-    HCM2,
-    Outdoor,
-}
-
-#[derive(Debug, serde::Deserialize)]
 struct ParamRow {
     id: String,
     name: String,
+    menu_title: String,
     label_en: String,
     label_de: String,
     r#type: TypeName,
@@ -87,6 +80,9 @@ pub fn read_params(reader: impl io::Read, enums: EnumsCsv) -> Result<Vec<Param>,
             )?,
             read: row.read,
             write: row.write,
+            menu_title: row.menu_title,
+            device: row.device,
+            mixer_device: row.mixer_device,
         };
         params.push(param)
     }
