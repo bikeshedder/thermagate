@@ -2,10 +2,12 @@ import { Grid, ObjectHeader, PageContent, Stack, useDevice } from "@kiesel-ui/ki
 import { Gauge as GaugeIcon } from "lucide";
 import { For, createEffect } from "solid-js";
 import { CircuitCard } from "../components/dashboard/CircuitCard";
+import { EnergyCard } from "../components/dashboard/EnergyCard";
 import { FlowCard } from "../components/dashboard/FlowCard";
 import { HistoryCard } from "../components/dashboard/HistoryCard";
 import { HotWaterCard } from "../components/dashboard/HotWaterCard";
 import { ModeCard } from "../components/dashboard/ModeCard";
+import { ScheduleCard } from "../components/dashboard/ScheduleCard";
 import { StatusCard } from "../components/dashboard/StatusCard";
 import { TodayCard } from "../components/dashboard/TodayCard";
 import { useParamState } from "../contexts/params";
@@ -52,6 +54,10 @@ export function Dashboard() {
           <Grid min="340px" fit gap={5}>
             <HotWaterCard />
             <For each={circuits()}>{(n) => <CircuitCard number={n} />}</For>
+          </Grid>
+          <Grid columns={device.narrow() ? 1 : [3, 2]} gap={5}>
+            <ScheduleCard circuits={circuits()} />
+            <EnergyCard />
           </Grid>
         </Stack>
       </PageContent>

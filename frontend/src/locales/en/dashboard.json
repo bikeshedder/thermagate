@@ -78,5 +78,20 @@
   "circuit.maxSupply": "Max. supply",
   "circuit.roomTargets": "Room targets 1 / 2 / 3",
   "circuit.targets": "{$one} / {$two} / {$three}",
-  "circuit.reduced": "Reduced"
+  "circuit.reduced": "Reduced",
+  "schedule.title": "Time programs",
+  "schedule.set": "Automatic {$n}",
+  "schedule.program": "Program",
+  "schedule.circuit": "Circuit {$n}",
+  "schedule.hotWater": "Hot water",
+  "schedule.circulation": "Circulation",
+  "schedule.edit": "Edit",
+  "energy.title": "Last 7 days",
+  "energy.empty": "No days recorded yet.",
+  "energy.heating": "Heating",
+  "energy.hotWater": "Hot water",
+  "energy.heat7d": "Heat",
+  "energy.electrical7d": "Electrical energy",
+  "energy.cop7d": "COP",
+  "energy.unit": "Heat per day in kWh"
 }

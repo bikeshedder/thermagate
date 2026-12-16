@@ -78,5 +78,20 @@
   "circuit.maxSupply": "Max. Vorlauf",
   "circuit.roomTargets": "Raum-Soll 1 / 2 / 3",
   "circuit.targets": "{$one} / {$two} / {$three}",
-  "circuit.reduced": "Absenken"
+  "circuit.reduced": "Absenken",
+  "schedule.title": "Zeitprogramme",
+  "schedule.set": "Automatik {$n}",
+  "schedule.program": "Programm",
+  "schedule.circuit": "Heizkreis {$n}",
+  "schedule.hotWater": "Warmwasser",
+  "schedule.circulation": "Zirkulation",
+  "schedule.edit": "Bearbeiten",
+  "energy.title": "Letzte 7 Tage",
+  "energy.empty": "Noch keine Tage aufgezeichnet.",
+  "energy.heating": "Heizen",
+  "energy.hotWater": "Warmwasser",
+  "energy.heat7d": "Wärme",
+  "energy.electrical7d": "Elektrische Energie",
+  "energy.cop7d": "COP",
+  "energy.unit": "Wärme pro Tag in kWh"
 }
