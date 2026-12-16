@@ -15,8 +15,8 @@ jobs:
     name: Run tests
     runs-on: ubuntu-24.04
     steps:
-    - run: rustup install 1.93
-    - run: rustup default 1.93
+    - run: rustup install 1.100
+    - run: rustup default 1.100
     - uses: actions/checkout@v4
     - run: mkdir frontend/dist
     - name: Build

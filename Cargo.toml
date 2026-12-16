@@ -2,7 +2,7 @@
 name = "thermagate"
 version = "0.2.2"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.100"
 authors = ["Michael P. Jung <michael.jung@terreon.de>"]
 description = "Gateway compatible with ROTEX based DAIKIN Altherma 3 heat pump"
 keywords = ["daikin", "altherma", "gateway", "heat pump"]
@@ -13,7 +13,6 @@ readme = "README.md"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-aws-lc-rs = { version = "1", features = ["bindgen"] }
 axum = { version = "0.8.1", features = ["ws", "tracing"] }
 clap = { version = "4.3.4", features = ["derive"] }
 console = "0.16"
@@ -23,14 +22,12 @@ futures-util = "0.3.28"
 internment = { version = "0.8.6", features = ["serde"] }
 itertools = "0.14.0"
 mime_guess = "2.0.5"
-nrg-hass = { git = "https://github.com/bikeshedder/nrg" }
-nrg-mqtt = { git = "https://github.com/bikeshedder/nrg" }
+heinzel-sdk = { git = "https://github.com/bikeshedder/heinzel", rev = "2d95772" }
 num-traits = "0.2.17"
 num_enum = "0.7.1"
-rumqttc = "0.25"
 rust-embed = { version = "8.5.0", features = ["axum"] }
 rust_decimal = "1.33.1"
-serde = { version = "1.0.164", features = ["derive"] }
+serde = { version = "1.0.164", features = ["derive", "rc"] }
 serde_json = "1.0.96"
 serde_with = "3.11.0"
 socketcan = { version = "3.3.0", features = ["tokio"] }

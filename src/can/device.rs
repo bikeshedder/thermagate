@@ -11,6 +11,7 @@ use strum::{AsRefStr, EnumString, IntoStaticStr};
     Copy,
     Eq,
     PartialEq,
+    Hash,
     AsRefStr,
     FromPrimitive,
     IntoPrimitive,

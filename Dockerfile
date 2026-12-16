@@ -1,7 +1,7 @@
 #
 # Stage 1: Build the sources
 #
-FROM rust:1.72-alpine AS build
+FROM rust:1.100-alpine AS build
 
 RUN apk add musl-dev
 

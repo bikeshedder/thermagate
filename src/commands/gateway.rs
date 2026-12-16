@@ -1,33 +1,29 @@
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap, hash_map::Entry},
     sync::Arc,
     time::Duration,
 };
 
 use internment::Intern;
-use nrg_hass::{config::HomeAssistantConfig, discovery::announce, state::publish_state};
-use nrg_mqtt::config::MqttConfig;
-use num_traits::ToPrimitive;
-use rumqttc::AsyncClient;
 use serde::Serialize;
-use serde_json::json;
 use tokio::{
     sync::{Mutex, broadcast},
-    time::sleep,
+    time::{Instant, sleep_until},
 };
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
-    RECONNECT_DELAY,
     can::{
+        device::Device,
         driver::{CanDriver, GetError, ReceivedMessage},
         message::MessageType,
     },
-    catalog::Catalog,
-    config::{Config, ConfigError, QueryConfig},
-    hass::make_hass_sensor,
-    model::{unit::Unit, value::Value},
-    utils::warn_if_err,
+    catalog::{Catalog, param::Param as CatalogParam},
+    commands::migrate_hass,
+    config::Config,
+    model::value::Value,
+    mqtt::Publisher,
     web::{ParamUpdate, run_server},
 };
 
@@ -46,6 +42,9 @@ pub struct Params {
 }
 
 pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::error::Error>> {
+    if config.home_assistant.enabled {
+        check_no_legacy_entities(&config).await?;
+    }
     let catalog = Arc::new(catalog);
     let can = Arc::new(CanDriver::new(&config.can.interface));
     let (params_tx, _) = broadcast::channel(100); // FIXME size?
@@ -53,64 +52,44 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         values: Arc::new(Mutex::new(HashMap::new())),
         tx: params_tx,
     };
-    let (mqtt, mut mqtt_event_loop) = config.mqtt.client();
-    tokio::spawn(async move {
-        loop {
-            match mqtt_event_loop.poll().await {
-                Ok(_) => {}
-                Err(e) => {
-                    warn!("MQTT error: {:?}", e);
-                    tokio::time::sleep(RECONNECT_DELAY).await;
-                }
-            }
-        }
-    });
-    // announce parameters to HA via MQTT
-    if config.features.hass {
-        info!(
-            "Announcing {} parameters to HA via MQTT",
-            config.query.params.len()
-        );
-        for param in &config.query.params {
-            params
-                .values
-                .lock()
-                .await
+    {
+        let mut values = params.values.lock().await;
+        for param in &config.params {
+            values
                 .entry(param.device.key())
                 .or_default()
                 .insert(Intern::from_ref(&param.param), Param::Loading);
-            let catalog_param = catalog
-                .param_by_name(&param.param)
-                .ok_or_else(|| ConfigError::UnsupportedParam(param.param.clone()))?;
-            let sensor = make_hass_sensor(
-                param.device,
-                catalog_param,
-                &config.hass.object_id,
-                &config.mqtt.topic_prefix,
-            );
-            loop {
-                info!("Announcing {}/{}", param.device.to_string(), param.param);
-                match announce(&mqtt, &config.hass, &config.hass.object_id, &sensor).await {
-                    Ok(_) => break,
-                    Err(e) => {
-                        error!("Failed to announce device to MQTT broker: {:?}", e);
-                        sleep(Duration::from_secs(5)).await;
-                    }
-                }
-            }
         }
     }
+    info!(
+        "Publishing {} params to the MQTT broker at {}:{}",
+        config.params.iter().filter(|param| param.publish).count(),
+        config.mqtt.host,
+        config.mqtt.port
+    );
+    let publisher = Publisher::start(&config, &catalog, can.watch_state()).await?;
+    let queries = config
+        .params
+        .iter()
+        .filter_map(|param| {
+            let interval = param.query_interval(&config.query)?;
+            let catalog_param = catalog.param_by_name(&param.param)?;
+            Some(Query {
+                device: param.device,
+                param: catalog_param.id,
+                interval,
+            })
+        })
+        .collect();
     tokio::spawn(recv_params(
         params.clone(),
         can.rx(),
-        mqtt,
-        config.features.hass,
-        config.hass.clone(),
-        config.mqtt.clone(),
+        publisher,
         catalog.clone(),
     ));
     tokio::spawn(query_params(
-        config.query.clone(),
+        queries,
+        config.query.timeout,
         catalog.clone(),
         can.clone(),
     ));
@@ -118,47 +97,79 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-async fn query_params(config: QueryConfig, catalog: Arc<Catalog>, can: Arc<CanDriver>) {
-    let params = config
-        .params
-        .iter()
-        .map(|entry| {
-            (
-                entry.device,
-                catalog
-                    .param_by_name(&entry.param)
-                    // FIXME implement proper error handling/config parsing
-                    .expect("Unknown parameter"),
-            )
-        })
-        .collect::<Vec<_>>();
-    loop {
-        for &(device, param) in params.iter() {
-            debug!("Requesting {}/{}", device.name(), param.name);
-            match can.get(device, param, config.timeout).await {
-                Err(GetError::Shutdown) => return,
-                Err(GetError::QueueFull) => {
-                    warn!("Send queue is full")
-                }
-                Err(GetError::Timeout) => {
-                    warn!("Timeout while getting parameter {device}.{param}");
-                }
-                Ok(_) => {}
-            }
+/// Fails if Home Assistant still has the entities of thermagate 0.2:
+/// announcing the new ones would give them other entity IDs (`…_2`).
+async fn check_no_legacy_entities(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+    info!("Checking for Home Assistant entities of thermagate 0.2");
+    let client = loop {
+        match migrate_hass::connect(&config.mqtt, "check").await {
+            Ok(client) => break client,
+            Err(e) => warn!("{e}, retrying"),
         }
-        // XXX It would be nicer to implement a proper scheduler that doesn't
-        // just loop and sleep.
-        tokio::time::sleep(config.interval).await;
+    };
+    let entities = migrate_hass::find_legacy_entities(
+        &client,
+        &config.home_assistant.discovery_prefix,
+        &migrate_hass::legacy_node_id(config),
+    )
+    .await;
+    client.disconnect().await;
+    let count = entities?.len();
+    if count > 0 {
+        return Err(format!(
+            "Found {count} Home Assistant entities of thermagate 0.2. Stop here and run \
+             `thermagate migrate-hass` first, so the new entities keep their entity IDs and history."
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// A param to query regularly.
+struct Query {
+    device: Device,
+    param: u16,
+    interval: Duration,
+}
+
+/// Queries every param at its interval. Requests are sent one at a time; a
+/// slow bus delays the next ones instead of sending them in bursts.
+async fn query_params(
+    queries: Vec<Query>,
+    timeout: Duration,
+    catalog: Arc<Catalog>,
+    can: Arc<CanDriver>,
+) {
+    let start = Instant::now();
+    let mut due: BinaryHeap<Reverse<(Instant, usize)>> = (0..queries.len())
+        .map(|index| Reverse((start, index)))
+        .collect();
+    while let Some(Reverse((at, index))) = due.pop() {
+        sleep_until(at).await;
+        let query = &queries[index];
+        let param: &CatalogParam = catalog
+            .param_by_id(query.param)
+            .expect("queries come from the catalog");
+        debug!("Requesting {}/{}", query.device.name(), param.name);
+        match can.get(query.device, param, timeout).await {
+            Err(GetError::Shutdown) => return,
+            Err(GetError::QueueFull) => {
+                warn!("Send queue is full")
+            }
+            Err(GetError::Timeout) => {
+                warn!("Timeout while getting parameter {}.{param}", query.device);
+            }
+            Ok(_) => {}
+        }
+        let next = at.max(Instant::now()) + query.interval;
+        due.push(Reverse((next, index)));
     }
 }
 
 async fn recv_params(
     params: Params,
     mut rx: broadcast::Receiver<ReceivedMessage>,
-    mqtt: AsyncClient,
-    hass_enabled: bool,
-    hass_cfg: HomeAssistantConfig,
-    mqtt_cfg: MqttConfig,
+    publisher: Publisher,
     catalog: Arc<Catalog>,
 ) {
     while let Ok(message) = rx.recv().await {
@@ -168,25 +179,6 @@ async fn recv_params(
         if message.sender.is_other() {
             continue;
         }
-        let mqtt_value = if let Some(value) = &value {
-            match (&value, param.unit()) {
-                (Value::Bool(b), _) => json!(b),
-                (Value::I8(v), _) => json!(v),
-                (Value::I16(v), _) => json!(v),
-                (Value::U16(v), _) => json!(v),
-                (Value::Dec(v), Some(Unit::LitersPerHour)) => {
-                    // Convert liters per hour to cubic meters per hour
-                    json!(v.to_f64().map(|v| v / 1000f64))
-                }
-                (Value::Dec(v), _) => json!(v.to_f64()),
-                (Value::Enum8(_, n), _) => json!(n),
-                (Value::Enum16(_, n), _) => json!(n),
-                (Value::TimeRange(v), _) => json!(v.to_string()),
-                (Value::Time(v), _) => json!(v.to_string()),
-            }
-        } else {
-            json!(null)
-        };
         match message.r#type {
             MessageType::Request => {
                 if let Entry::Vacant(e) = params
@@ -198,18 +190,6 @@ async fn recv_params(
                     .entry(param.name)
                 {
                     e.insert(Param::Loading);
-                    if hass_enabled {
-                        let sensor = make_hass_sensor(
-                            message.receiver,
-                            param,
-                            &hass_cfg.object_id,
-                            &mqtt_cfg.topic_prefix,
-                        );
-                        warn_if_err(
-                            announce(&mqtt, &hass_cfg, &hass_cfg.object_id, &sensor).await,
-                            "Failed to announce device to MQTT broker",
-                        )
-                    }
                 }
             }
             MessageType::Response => {
@@ -220,16 +200,7 @@ async fn recv_params(
                     .entry(message.sender.key())
                     .or_default()
                     .insert(param.name, Param::Value(value.clone()));
-                let sensor = make_hass_sensor(
-                    message.sender,
-                    param,
-                    &hass_cfg.object_id,
-                    &mqtt_cfg.topic_prefix,
-                );
-                warn_if_err(
-                    publish_state(&mqtt, &sensor, mqtt_value).await,
-                    "Failed to publish state to MQTT broker",
-                );
+                publisher.publish(message.sender, param, value.as_ref());
                 let _ = params.tx.send(Arc::new(ParamUpdate {
                     device: message.sender.into(),
                     param: param.into(),

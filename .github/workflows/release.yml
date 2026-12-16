@@ -39,8 +39,8 @@ jobs:
         with:
           name: frontend
           path: frontend/dist
-      - run: rustup install 1.93
-      - run: rustup default 1.93
+      - run: rustup install 1.100
+      - run: rustup default 1.100
       - run: cargo build --release
       - run: mv target/release/thermagate thermagate-amd64
       - uses: actions/upload-artifact@v4
@@ -58,8 +58,8 @@ jobs:
         with:
           name: frontend
           path: frontend/dist
-      - run: rustup install 1.93
-      - run: rustup default 1.93
+      - run: rustup install 1.100
+      - run: rustup default 1.100
       - run: cargo install cross
       - run: cross build --release --target aarch64-unknown-linux-musl
       - run: mv target/aarch64-unknown-linux-musl/release/thermagate thermagate-aarch64
@@ -77,8 +77,8 @@ jobs:
         with:
           name: frontend
           path: frontend/dist
-      - run: rustup install 1.93
-      - run: rustup default 1.93
+      - run: rustup install 1.100
+      - run: rustup default 1.100
       - run: cargo install cross
       - run: cross build --release --target armv7-unknown-linux-musleabihf
       - run: mv target/armv7-unknown-linux-musleabihf/release/thermagate thermagate-armv7

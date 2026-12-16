@@ -41,6 +41,70 @@ thermagate default-config > config.toml
 
 The default configuration file can also be found in the sources: [`src/config/default.toml`](./src/config/default.toml)
 
+### Params
+
+The `[[params]]` list in the configuration decides which params thermagate publishes to MQTT and announces to Home Assistant, and how often it queries them:
+
+```toml
+[query]
+interval = 30           # default query interval in seconds
+
+[[params]]
+device = "HG1"          # device on the CAN bus
+param = "outside_temp"  # param name, see data/params.csv
+interval = 60           # query interval in seconds; 0: never query, only publish values seen on the bus
+publish = true          # publish to MQTT and Home Assistant (default)
+```
+
+A `[[params]]` list in your `config.toml` replaces the default one completely.
+
+## MQTT topics
+
+All topics start with the device ID from `[device] id` (default: `thermagate`):
+
+| Topic | Content |
+|---|---|
+| `thermagate/availability` | `online` or `offline` |
+| `thermagate/state/<device>/<param>` | the value, e.g. `thermagate/state/hg1/outside_temp` |
+
+Device and param names are lowercase. Values are plain payloads (`5.3`, `true`, `Standby`), all retained. An empty payload means the value is unknown.
+
+## Home Assistant
+
+thermagate announces itself and every CAN device with published params as Home Assistant devices (MQTT device discovery). It is configured in `[home_assistant]`; every key is optional:
+
+```toml
+[home_assistant]
+enabled = true
+discovery_prefix = "homeassistant"
+status_topic = "homeassistant/status"
+entity_id_prefix = "thermagate"  # default: [device] id
+```
+
+Home Assistant identifies the devices by their CAN address and the entities by their param ID, so a renamed param keeps its entity and history.
+
+## Upgrading from thermagate 0.2
+
+This version changes the configuration file, the MQTT topics and the Home Assistant entities. Upgrade like this, so your Home Assistant history is kept:
+
+1. Stop thermagate 0.2.
+2. Update the configuration file. `thermagate check-config` lists every key that moved:
+   - `[mqtt] topic_prefix` → `[device] id`
+   - `[hass] name` → `[device] name`
+   - `[hass] object_id` → `[home_assistant] entity_id_prefix`, `[hass] discovery_prefix` → `[home_assistant] discovery_prefix`
+   - `[features] hass` → `[home_assistant] enabled`
+   - `[mqtt] keepalive` → `[mqtt] keep_alive`; `[mqtt] capacity` is gone
+   - `[mqtt] username = ""` and `password = ""` → remove them for no login
+   - `[query] params` → `[[params]]` tables
+3. Run `thermagate migrate-hass --dry-run` to see what will change, then `thermagate migrate-hass`. It removes the old Home Assistant entities and their retained values from the broker.
+4. Start `thermagate gateway`. The new entities get the old entity IDs, so Home Assistant continues their history and statistics.
+
+`thermagate gateway` refuses to start while old entities are still on the broker. Things to know:
+
+- thermagate 0.2 announced every param it saw on the bus. Only the params in `[[params]]` come back; `migrate-hass` lists the others, so you can add them first.
+- On/off params (e.g. `status_compressor`) become `binary_sensor.*` entities. Their old `sensor.*` history stays, but doesn't continue.
+- Entity IDs you renamed in Home Assistant aren't kept.
+
 ## Uploading the software to the RoCon G1 Gateway
 
 Please see [ROTEX RoCon G1 Gateway](./docs/ROTEX_RoCon_G1_Gateway.md) on how to gain access to that device.
@@ -59,7 +123,7 @@ If you don't want to use the [binary release](https://github.com/bikeshedder/the
 
 1. Clone this repository
 2. Install [NodeJS](https://nodejs.org/) 22 LTS or newer.
-3. Install Rust following the [installation instructions](https://www.rust-lang.org/learn/get-started) from rust-lang.org.
+3. Install Rust 1.100 or newer following the [installation instructions](https://www.rust-lang.org/learn/get-started) from rust-lang.org.
 4. Run `npm ci` and `npm run build` from inside the `frontend` directory.
 5. Run `cargo build --release` to build the binary or `cargo run` to run the code directly.
 

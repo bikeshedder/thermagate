@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Upgrading from 0.2 needs a few manual steps to keep the Home Assistant
+history: see "Upgrading from thermagate 0.2" in the README.
+
+### Changed
+
+- MQTT and Home Assistant now use [heinzel-sdk](https://github.com/bikeshedder/heinzel)
+  instead of `nrg`. Publishing resumes after a broker outage, and values are
+  retried when the outgoing queue was full.
+- New MQTT topics: `<id>/state/<device>/<param>`, with plain payloads, and
+  `<id>/availability`. Unknown values are an empty payload.
+- Home Assistant: one device per CAN device (device discovery), identified
+  by CAN address and param ID, below a gateway device with a "CAN bus"
+  connectivity sensor. Measurements have state classes, so they show up in
+  statistics; energy counters work in the Energy dashboard. Settings
+  (writable params) keep their history but get no statistics. On/off params
+  are `binary_sensor.*`.
+- Only the params configured in `[[params]]` are published, each with its
+  own query interval. Params seen on the bus are no longer announced.
+- New configuration layout: `[device]`, `[mqtt]` and `[home_assistant]`.
+  `thermagate check-config` lists what moved.
+- Rust 1.100 is required.
+
+### Added
+
+- `thermagate migrate-hass` removes the Home Assistant entities of 0.2, so
+  the new ones keep their entity IDs and history.
+
+### Fixed
+
+- Volume flows in liters per hour are published as m³/h for integer params,
+  too (`v`).
+- Temperature differences in kelvin are announced as `temperature_delta`
+  instead of `temperature`.
+- Home Assistant entity names use the configured `language`; they were
+  always German.
+
 ## [0.2.2] - 2026-03-11
 
 - Add support for non-integer query interval and timeout config values.

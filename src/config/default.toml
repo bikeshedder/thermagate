@@ -1,8 +1,5 @@
 language = "de"
 
-[features]
-hass = true
-
 [log]
 level = "info"
 
@@ -12,71 +9,241 @@ listen = "127.0.0.1:3000"
 [can]
 interface = "can0"
 
+# The gateway as a device. Its ID is the first level of all MQTT topics
+# (`thermagate/state/hg1/outside_temp`): lowercase letters, digits and single
+# underscores.
+[device]
+id = "thermagate"
+name = "Thermagate"
+
 [mqtt]
 host = "mqtt-broker"
 port = 1883
 client_id = "thermagate"
-username = ""
-password = ""
-topic_prefix = "thermagate"
+# username = "thermagate"
+# password = "secret"
 
-[hass]
-discovery_prefix = "homeassistant"
-object_id = "thermagate"
-name = "thermagate"
+# Home Assistant (MQTT device discovery). Every key is optional; these are
+# the defaults.
+[home_assistant]
+# enabled = true
+# discovery_prefix = "homeassistant"
+# status_topic = "homeassistant/status"
+# Replaces the device ID at the start of the entity IDs, e.g. `altherma`
+# gives `sensor.altherma_hg1_outside_temp`. Default: the device ID.
+# entity_id_prefix = "thermagate"
 
 [query]
+# Default query interval of the params, in seconds.
 interval = 30
+# How long to wait for an answer, in seconds.
 timeout = 0.1
-params = [
-    { device = "HG1", param = "outside_temp" },
-    { device = "Outdoor", param = "status_compressor" },
-    { device = "HG1", param = "operating_mode" },
-    { device = "HC2", param = "operating_mode" },
-    { device = "HG1", param = "v" },
-    { device = "HG1", param = "t_r" },
-    { device = "HG1", param = "t_dhw" },
-    { device = "HG1", param = "t_au" },
-    { device = "HG1", param = "mode" },
-    { device = "HG1", param = "external_request" },
-    { device = "HG1", param = "room_thermostat_interlink" },
-    { device = "HG1", param = "quiet_mode" },
-    { device = "HG1", param = "status_heating_support" },
-    { device = "Outdoor", param = "status_heat_circulation_pump" },
-    { device = "Outdoor", param = "pwm_pump" },
-    { device = "HG1", param = "buh_current_output" },
-    { device = "HG1", param = "mix_3uvdhw" },
-    { device = "HG1", param = "mix_3uvb1" },
-    { device = "HG1", param = "feed_temperature_current" },
-    { device = "HG1", param = "feed_temperature_target" },
-    { device = "HC1", param = "average_outside_temp" },
-    { device = "HC2", param = "average_outside_temp" },
-    { device = "HG1", param = "hot_water_temp_current" },
-    { device = "HG1", param = "hot_water_temp_target" },
-    { device = "HG1", param = "return_flow_temp" },
-    { device = "HCM1", param = "feed_temp_hc_current" },
-    { device = "HCM2", param = "feed_temp_hc_current" },
-    { device = "HC1", param = "feed_temp_hc_target" },
-    { device = "HC2", param = "feed_temp_hc_target" },
-    { device = "HG1", param = "feed_temp_phx" },
-    { device = "HG1", param = "feed_temp_buh" },
-    { device = "HG1", param = "outdoor_temp_opt" },
-    { device = "HG1", param = "refrigerant_temp" },
-    { device = "HG1", param = "volume_flow" },
-    { device = "HG1", param = "water_pressure" },
-    { device = "HCM2", param = "mixer_pump_status" },
-    { device = "HC2", param = "mixer_pump_pwm" },
-    { device = "HCM2", param = "mixer_info_1" },
-    { device = "HCM2", param = "mixer_info_2" },
-    { device = "HCM2", param = "mixer_info_3" },
-    { device = "HCM2", param = "mixer_info_4" },
-    { device = "HG1", param = "energy_hp_cooling" },
-    { device = "HG1", param = "energy_hp_heating" },
-    { device = "HG1", param = "energy_hot_water" },
-    { device = "HG1", param = "energy_hp_total" },
-    { device = "HG1", param = "energy_electrical" },
-    { device = "HG1", param = "energy_ext_hot_water" },
-    { device = "HG1", param = "energy_ext_heating" },
-    { device = "HG1", param = "runtime_compressor" },
-    { device = "HG1", param = "runtime_pump" },
-]
+
+# The params that are published to MQTT and announced to Home Assistant.
+#
+# [[params]]
+# device = "HG1"          # device on the CAN bus
+# param = "outside_temp"  # param name, see `data/params.csv`
+# interval = 60           # query interval in seconds; default: [query] interval;
+#                         # 0: never query, only publish values seen on the bus
+# publish = true          # publish to MQTT and Home Assistant; default: true
+
+[[params]]
+device = "HG1"
+param = "outside_temp"
+
+[[params]]
+device = "Outdoor"
+param = "status_compressor"
+
+[[params]]
+device = "HG1"
+param = "operating_mode"
+
+[[params]]
+device = "HC2"
+param = "operating_mode"
+
+[[params]]
+device = "HG1"
+param = "v"
+
+[[params]]
+device = "HG1"
+param = "t_r"
+
+[[params]]
+device = "HG1"
+param = "t_dhw"
+
+[[params]]
+device = "HG1"
+param = "t_au"
+
+[[params]]
+device = "HG1"
+param = "mode"
+
+[[params]]
+device = "HG1"
+param = "external_request"
+
+[[params]]
+device = "HG1"
+param = "room_thermostat_interlink"
+
+[[params]]
+device = "HG1"
+param = "quiet_mode"
+
+[[params]]
+device = "HG1"
+param = "status_heating_support"
+
+[[params]]
+device = "Outdoor"
+param = "status_heat_circulation_pump"
+
+[[params]]
+device = "Outdoor"
+param = "pwm_pump"
+
+[[params]]
+device = "HG1"
+param = "buh_current_output"
+
+[[params]]
+device = "HG1"
+param = "mix_3uvdhw"
+
+[[params]]
+device = "HG1"
+param = "mix_3uvb1"
+
+[[params]]
+device = "HG1"
+param = "feed_temperature_current"
+
+[[params]]
+device = "HG1"
+param = "feed_temperature_target"
+
+[[params]]
+device = "HC1"
+param = "average_outside_temp"
+
+[[params]]
+device = "HC2"
+param = "average_outside_temp"
+
+[[params]]
+device = "HG1"
+param = "hot_water_temp_current"
+
+[[params]]
+device = "HG1"
+param = "hot_water_temp_target"
+
+[[params]]
+device = "HG1"
+param = "return_flow_temp"
+
+[[params]]
+device = "HCM1"
+param = "feed_temp_hc_current"
+
+[[params]]
+device = "HCM2"
+param = "feed_temp_hc_current"
+
+[[params]]
+device = "HC1"
+param = "feed_temp_hc_target"
+
+[[params]]
+device = "HC2"
+param = "feed_temp_hc_target"
+
+[[params]]
+device = "HG1"
+param = "feed_temp_phx"
+
+[[params]]
+device = "HG1"
+param = "feed_temp_buh"
+
+[[params]]
+device = "HG1"
+param = "outdoor_temp_opt"
+
+[[params]]
+device = "HG1"
+param = "refrigerant_temp"
+
+[[params]]
+device = "HG1"
+param = "volume_flow"
+
+[[params]]
+device = "HG1"
+param = "water_pressure"
+
+[[params]]
+device = "HCM2"
+param = "mixer_pump_status"
+
+[[params]]
+device = "HC2"
+param = "mixer_pump_pwm"
+
+[[params]]
+device = "HCM2"
+param = "mixer_info_1"
+
+[[params]]
+device = "HCM2"
+param = "mixer_info_2"
+
+[[params]]
+device = "HCM2"
+param = "mixer_info_3"
+
+[[params]]
+device = "HCM2"
+param = "mixer_info_4"
+
+[[params]]
+device = "HG1"
+param = "energy_hp_cooling"
+
+[[params]]
+device = "HG1"
+param = "energy_hp_heating"
+
+[[params]]
+device = "HG1"
+param = "energy_hot_water"
+
+[[params]]
+device = "HG1"
+param = "energy_hp_total"
+
+[[params]]
+device = "HG1"
+param = "energy_electrical"
+
+[[params]]
+device = "HG1"
+param = "energy_ext_hot_water"
+
+[[params]]
+device = "HG1"
+param = "energy_ext_heating"
+
+[[params]]
+device = "HG1"
+param = "runtime_compressor"
+
+[[params]]
+device = "HG1"
+param = "runtime_pump"

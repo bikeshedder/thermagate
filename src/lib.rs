@@ -4,8 +4,8 @@ pub mod can;
 pub mod catalog;
 pub mod commands;
 pub mod config;
-pub mod hass;
 pub mod model;
+pub mod mqtt;
 pub mod utils;
 pub mod web;
 

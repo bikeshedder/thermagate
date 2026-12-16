@@ -93,6 +93,10 @@ impl CanDriver {
     pub fn state(&self) -> BusState {
         self.state_rx.borrow().clone()
     }
+    /// The bus state, with notifications when it changes.
+    pub fn watch_state(&self) -> watch::Receiver<BusState> {
+        self.state_rx.clone()
+    }
     pub async fn wait_for_state(&self, state: BusState) {
         let _ = self.state_rx.clone().wait_for(|s| *s == state).await;
     }
