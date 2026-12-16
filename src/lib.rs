@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+pub mod bus_scan;
 pub mod can;
 pub mod catalog;
 pub mod commands;

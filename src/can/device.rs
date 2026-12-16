@@ -110,6 +110,12 @@ impl Device {
     pub fn is_other(&self) -> bool {
         matches!(self, Self::Other(_))
     }
+    /// Whether the bus scan looks for this device: the heat generators,
+    /// mixer modules and operating modules. A device that doesn't answer
+    /// doesn't exist.
+    pub fn is_scanned(&self) -> bool {
+        matches!(self.id(), 0x180..=0x187 | 0x300..=0x30f | 0x600..=0x60f)
+    }
 }
 
 impl fmt::Display for Device {
@@ -125,6 +131,16 @@ impl fmt::Display for Device {
 #[test]
 fn test_device_name() {
     assert_eq!(Device::Other(42).name(), "Other");
+}
+
+#[test]
+fn test_device_is_scanned() {
+    assert!(Device::HG1.is_scanned());
+    assert!(Device::HC16.is_scanned());
+    assert!(Device::HCM2.is_scanned());
+    assert!(!Device::Outdoor.is_scanned());
+    assert!(!Device::HCX.is_scanned());
+    assert!(!Device::RoCon.is_scanned());
 }
 
 #[test]

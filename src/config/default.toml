@@ -149,10 +149,6 @@ device = "HG1"
 param = "return_flow_temp"
 
 [[params]]
-device = "HCM1"
-param = "feed_temp_hc_current"
-
-[[params]]
 device = "HCM2"
 param = "feed_temp_hc_current"
 

@@ -262,7 +262,7 @@ mod tests {
         let config = load("").unwrap();
         assert_eq!(config.device.id.as_str(), "thermagate");
         assert!(config.home_assistant.enabled);
-        assert_eq!(config.params.len(), 50);
+        assert_eq!(config.params.len(), 49);
         assert!(config.params.iter().all(|p| p.publish));
         config.check_params(&Catalog::load().unwrap()).unwrap();
     }

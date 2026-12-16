@@ -44,6 +44,11 @@ history: see "Upgrading from thermagate 0.2" in the README.
   electrical energy, per month and for the year.
 - `thermagate migrate-hass` removes the Home Assistant entities of 0.2, so
   the new ones keep their entity IDs and history.
+- Bus scan like the RoCon's: at startup thermagate finds the heat
+  generators, mixer modules and operating modules on the bus, and only
+  queries and publishes the params of the found ones. Their software version
+  shows in Home Assistant. The new "Bus scan" page shows the result and
+  scans again.
 
 ### Fixed
 

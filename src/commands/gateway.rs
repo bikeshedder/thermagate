@@ -8,12 +8,13 @@ use std::{
 use internment::Intern;
 use serde::Serialize;
 use tokio::{
-    sync::{Mutex, broadcast},
+    sync::{Mutex, broadcast, mpsc},
     time::{Instant, sleep_until},
 };
 use tracing::{debug, info, warn};
 
 use crate::{
+    bus_scan::BusScanner,
     can::{
         device::Device,
         driver::{CanDriver, GetError, ReceivedMessage},
@@ -52,49 +53,84 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         values: Arc::new(Mutex::new(HashMap::new())),
         tx: params_tx,
     };
-    {
-        let mut values = params.values.lock().await;
-        for param in &config.params {
-            values
-                .entry(param.device.key())
-                .or_default()
-                .insert(Intern::from_ref(&param.param), Param::Loading);
-        }
-    }
     info!(
         "Publishing {} params to the MQTT broker at {}:{}",
         config.params.iter().filter(|param| param.publish).count(),
         config.mqtt.host,
         config.mqtt.port
     );
-    let publisher = Publisher::start(&config, &catalog, can.watch_state()).await?;
-    let queries = config
-        .params
-        .iter()
-        .filter_map(|param| {
-            let interval = param.query_interval(&config.query)?;
-            let catalog_param = catalog.param_by_name(&param.param)?;
-            Some(Query {
-                device: param.device,
-                param: catalog_param.id,
-                interval,
-            })
-        })
-        .collect();
+    let publisher = Arc::new(Publisher::start(&config, can.watch_state()).await?);
+    let devices = device_params(&config, &catalog);
+    let (queries_tx, queries_rx) = mpsc::unbounded_channel();
     tokio::spawn(recv_params(
         params.clone(),
         can.rx(),
-        publisher,
+        publisher.clone(),
         catalog.clone(),
     ));
     tokio::spawn(query_params(
-        queries,
+        queries_rx,
         config.query.timeout,
         catalog.clone(),
         can.clone(),
     ));
-    run_server(&config.http, catalog.clone(), params, can).await;
+    let scanner = Arc::new(BusScanner::new(
+        devices,
+        can.clone(),
+        catalog.clone(),
+        publisher,
+        params.clone(),
+        queries_tx,
+    ));
+    tokio::spawn(scanner.clone().start());
+    run_server(&config.http, catalog.clone(), params, can, scanner).await;
     Ok(())
+}
+
+/// The configured params of a device.
+pub struct DeviceParams {
+    pub device: Device,
+    /// The IDs of all its configured params.
+    pub params: Vec<u16>,
+    /// The IDs of its published params.
+    pub published: Vec<u16>,
+    pub queries: Vec<Query>,
+}
+
+/// The configured params by device, in the order of the config.
+fn device_params(config: &Config, catalog: &Catalog) -> Vec<DeviceParams> {
+    let mut devices: Vec<DeviceParams> = Vec::new();
+    for param in &config.params {
+        let id = catalog
+            .param_by_name(&param.param)
+            .expect("params are checked against the catalog")
+            .id;
+        let index = match devices.iter().position(|d| d.device == param.device) {
+            Some(index) => index,
+            None => {
+                devices.push(DeviceParams {
+                    device: param.device,
+                    params: Vec::new(),
+                    published: Vec::new(),
+                    queries: Vec::new(),
+                });
+                devices.len() - 1
+            }
+        };
+        let device = &mut devices[index];
+        device.params.push(id);
+        if param.publish {
+            device.published.push(id);
+        }
+        if let Some(interval) = param.query_interval(&config.query) {
+            device.queries.push(Query {
+                device: param.device,
+                param: id,
+                interval,
+            });
+        }
+    }
+    devices
 }
 
 /// Fails if Home Assistant still has the entities of thermagate 0.2:
@@ -126,50 +162,65 @@ async fn check_no_legacy_entities(config: &Config) -> Result<(), Box<dyn std::er
 }
 
 /// A param to query regularly.
-struct Query {
-    device: Device,
-    param: u16,
-    interval: Duration,
+pub struct Query {
+    pub device: Device,
+    pub param: u16,
+    pub interval: Duration,
 }
 
-/// Queries every param at its interval. Requests are sent one at a time; a
-/// slow bus delays the next ones instead of sending them in bursts.
+/// Queries every param at its interval, starting when it arrives. Requests
+/// are sent one at a time; a slow bus delays the next ones instead of
+/// sending them in bursts.
 async fn query_params(
-    queries: Vec<Query>,
+    mut new: mpsc::UnboundedReceiver<Query>,
     timeout: Duration,
     catalog: Arc<Catalog>,
     can: Arc<CanDriver>,
 ) {
-    let start = Instant::now();
-    let mut due: BinaryHeap<Reverse<(Instant, usize)>> = (0..queries.len())
-        .map(|index| Reverse((start, index)))
-        .collect();
-    while let Some(Reverse((at, index))) = due.pop() {
-        sleep_until(at).await;
-        let query = &queries[index];
-        let param: &CatalogParam = catalog
-            .param_by_id(query.param)
-            .expect("queries come from the catalog");
-        debug!("Requesting {}/{}", query.device.name(), param.name);
-        match can.get(query.device, param, timeout).await {
-            Err(GetError::Shutdown) => return,
-            Err(GetError::QueueFull) => {
-                warn!("Send queue is full")
+    let mut queries = Vec::new();
+    let mut due: BinaryHeap<Reverse<(Instant, usize)>> = BinaryHeap::new();
+    let mut open = true;
+    loop {
+        let next = due.peek().map(|Reverse((at, _))| *at);
+        tokio::select! {
+            query = new.recv(), if open => match query {
+                Some(query) => {
+                    queries.push(query);
+                    due.push(Reverse((Instant::now(), queries.len() - 1)));
+                }
+                None => open = false,
+            },
+            () = sleep_until(next.unwrap_or_else(Instant::now)), if next.is_some() => {
+                let Some(Reverse((at, index))) = due.pop() else {
+                    continue;
+                };
+                let query: &Query = &queries[index];
+                let param: &CatalogParam = catalog
+                    .param_by_id(query.param)
+                    .expect("queries come from the catalog");
+                debug!("Requesting {}/{}", query.device.name(), param.name);
+                match can.get(query.device, param, timeout).await {
+                    Err(GetError::Shutdown) => return,
+                    Err(GetError::QueueFull) => {
+                        warn!("Send queue is full")
+                    }
+                    Err(GetError::Timeout) => {
+                        warn!("Timeout while getting parameter {}.{param}", query.device);
+                    }
+                    Ok(_) => {}
+                }
+                let next = at.max(Instant::now()) + query.interval;
+                due.push(Reverse((next, index)));
             }
-            Err(GetError::Timeout) => {
-                warn!("Timeout while getting parameter {}.{param}", query.device);
-            }
-            Ok(_) => {}
+            else => return,
         }
-        let next = at.max(Instant::now()) + query.interval;
-        due.push(Reverse((next, index)));
     }
 }
 
 async fn recv_params(
     params: Params,
     mut rx: broadcast::Receiver<ReceivedMessage>,
-    publisher: Publisher,
+    publisher: Arc<Publisher>,
     catalog: Arc<Catalog>,
 ) {
     while let Ok(message) = rx.recv().await {
@@ -212,3 +263,4 @@ async fn recv_params(
         }
     }
 }
+

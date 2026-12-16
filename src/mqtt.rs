@@ -1,17 +1,17 @@
 //! Publishing the params to MQTT and announcing them to Home Assistant.
 //!
 //! The gateway is the root device (`thermagate`), every CAN device with a
-//! published param is a child (`hg1`, `outdoor`, …), every published param
-//! an entity of its device: `thermagate/state/hg1/outside_temp`. Home
+//! published param is a child (`hg1`, `outdoor`, …) once it was found on the
+//! bus, every published param an entity of its device: `thermagate/state/hg1/outside_temp`. Home
 //! Assistant identifies the devices by their CAN address and the entities by
 //! their param ID (`thermagate_0180_0930`), so renaming them keeps the
 //! entities.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{collections::HashMap, sync::Mutex};
 
 use heinzel_sdk::{
-    Category, Device as _, DeviceBuilder, DeviceHandle, DynValue, EntityBuilder, EntitySet,
-    Numeric, Running, Sensor, Settings, State,
+    Category, Device as _, DeviceHandle, DynValue, EntityBuilder, EntitySet, Info, Numeric,
+    Running, Sensor, Settings, State,
     hass::Component,
     vocabulary::{
         BinarySensorDeviceClass, SensorDeviceClass, StateClass, Unit as HassUnit,
@@ -26,10 +26,7 @@ use tokio::sync::watch;
 
 use crate::{
     can::{device::Device, driver::BusState},
-    catalog::{
-        Catalog,
-        param::{Param, ParamType},
-    },
+    catalog::param::{Param, ParamType},
     config::{Config, Language},
     model::{unit::Unit, value::Value},
 };
@@ -71,30 +68,28 @@ struct Entity {
 
 /// Publishes the values of the configured params.
 pub struct Publisher {
-    entities: Entities,
-    /// Keeps the device tree running.
-    _handle: DeviceHandle<Command>,
+    entities: Mutex<Entities>,
+    handle: DeviceHandle<Command>,
+    /// The name of the gateway, which prefixes the device names.
+    name: String,
+    language: Language,
 }
 
 impl Publisher {
-    /// Connects to the broker and announces the published params of
-    /// `config`, which must have been checked against `catalog`, and the
-    /// state of the CAN bus.
+    /// Connects to the broker and announces the gateway and the state of the
+    /// CAN bus. The devices follow with [`add_device`](Self::add_device).
     pub async fn start(
         config: &Config,
-        catalog: &Catalog,
         bus: watch::Receiver<BusState>,
     ) -> Result<Self, heinzel_sdk::Error> {
-        let (gateway, entities) = device_tree(config, catalog);
         let settings =
             Settings::from(config.mqtt.clone()).home_assistant_config(&config.home_assistant);
-        Self::start_with(gateway, entities, settings, bus).await
+        Self::start_with(config, settings, bus).await
     }
 
-    /// Starts `gateway` with `settings`, e.g. on a broker in memory.
+    /// Like [`start`](Self::start) with `settings`, e.g. on a broker in memory.
     async fn start_with(
-        gateway: DeviceBuilder<Gateway>,
-        entities: Entities,
+        config: &Config,
         settings: Settings,
         mut bus: watch::Receiver<BusState>,
     ) -> Result<Self, heinzel_sdk::Error> {
@@ -102,7 +97,10 @@ impl Publisher {
             entities: gateway,
             handle,
             ..
-        } = gateway.start(settings).await?;
+        } = Gateway::builder(config.device.id.clone())
+            .name(config.device.name.clone())
+            .start(settings)
+            .await?;
         tokio::spawn(async move {
             loop {
                 let connected = *bus.borrow_and_update() == BusState::Connected;
@@ -113,15 +111,47 @@ impl Publisher {
             }
         });
         Ok(Self {
-            entities,
-            _handle: handle,
+            entities: Mutex::default(),
+            handle,
+            name: config.device.name.clone(),
+            language: config.language,
         })
+    }
+
+    /// Announces `device` with its software version and the entities of
+    /// `params`, whose values are published from now on.
+    pub async fn add_device(
+        &self,
+        device: Device,
+        sw_version: Option<String>,
+        params: &[&Param],
+    ) -> Result<(), heinzel_sdk::Error> {
+        let mut child = BusDevice::builder(device.key())
+            .key(format!("{:04x}", device.id()))
+            .name(format!("{} {}", self.name, device));
+        if let Some(sw_version) = sw_version {
+            child = child.info(Info::default().sw_version(sw_version));
+        }
+        let entities: Vec<_> = params
+            .iter()
+            .map(|param| {
+                let entity = Entity {
+                    state: add_param(&mut child, param, self.language),
+                    liters_per_hour: param.unit() == Some(Unit::LitersPerHour),
+                };
+                ((device, param.id), entity)
+            })
+            .collect();
+        self.handle.add_child(self.handle.id(), child).await?;
+        self.entities.lock().unwrap().extend(entities);
+        Ok(())
     }
 
     /// Publishes the value of `param` of `device`; unknown if `None`. Does
     /// nothing if the param isn't published.
     pub fn publish(&self, device: Device, param: &Param, value: Option<&Value>) {
-        let Some(entity) = self.entities.get(&(device, param.id)) else {
+        let entities = self.entities.lock().unwrap();
+        let Some(entity) = entities.get(&(device, param.id)) else {
             return;
         };
         match value.and_then(|value| dyn_value(value, entity.liters_per_hour)) {
@@ -129,37 +159,6 @@ impl Publisher {
             None => entity.state.clear(),
         }
     }
-}
-
-/// The gateway with a child for every device that has published params.
-fn device_tree(config: &Config, catalog: &Catalog) -> (DeviceBuilder<Gateway>, Entities) {
-    let mut by_device: BTreeMap<String, (Device, Vec<&Param>)> = BTreeMap::new();
-    for param in config.params.iter().filter(|param| param.publish) {
-        let catalog_param = catalog
-            .param_by_name(&param.param)
-            .expect("params are checked against the catalog");
-        by_device
-            .entry(param.device.key())
-            .or_insert_with(|| (param.device, Vec::new()))
-            .1
-            .push(catalog_param);
-    }
-    let mut gateway = Gateway::builder(config.device.id.clone()).name(config.device.name.clone());
-    let mut entities = Entities::new();
-    for (id, (device, params)) in by_device {
-        let mut child = BusDevice::builder(id)
-            .key(format!("{:04x}", device.id()))
-            .name(format!("{} {}", config.device.name, device));
-        for param in params {
-            let entity = Entity {
-                state: add_param(&mut child, param, config.language),
-                liters_per_hour: param.unit() == Some(Unit::LitersPerHour),
-            };
-            entities.insert((device, param.id), entity);
-        }
-        gateway.child(child);
-    }
-    (gateway, entities)
 }
 
 /// Adds the entity of `param` to `set`.
@@ -300,6 +299,7 @@ fn dyn_value(value: &Value, liters_per_hour: bool) -> Option<DynValue> {
 mod tests {
     use std::time::Duration;
 
+    use crate::catalog::Catalog;
     use heinzel_sdk::mqtt::MemoryBroker;
     use rust_decimal::Decimal;
     use serde_json::Value as Json;
@@ -349,12 +349,29 @@ mod tests {
         let catalog = Catalog::load().unwrap();
         config.check_params(&catalog).unwrap();
         let broker = MemoryBroker::new();
-        let (gateway, entities) = device_tree(&config, &catalog);
         let settings = Settings::memory(&broker).home_assistant_config(&config.home_assistant);
         let (bus, bus_state) = watch::channel(BusState::Connecting);
-        let publisher = Publisher::start_with(gateway, entities, settings, bus_state)
+        let publisher = Publisher::start_with(&config, settings, bus_state)
             .await
             .unwrap();
+        let mut by_device: Vec<(Device, Vec<&Param>)> = Vec::new();
+        for param in config.params.iter().filter(|param| param.publish) {
+            let catalog_param = catalog.param_by_name(&param.param).unwrap();
+            match by_device
+                .iter_mut()
+                .find(|(device, _)| *device == param.device)
+            {
+                Some((_, params)) => params.push(catalog_param),
+                None => by_device.push((param.device, vec![catalog_param])),
+            }
+        }
+        for (device, params) in by_device {
+            let sw_version = (device == Device::HG1).then(|| "425".to_string());
+            publisher
+                .add_device(device, sw_version, &params)
+                .await
+                .unwrap();
+        }
         Running {
             broker,
             publisher,
@@ -411,6 +428,7 @@ mod tests {
         );
         assert_eq!(hg1["device"]["via_device"], "thermagate");
         assert_eq!(hg1["device"]["name"], "Thermagate HG1");
+        assert_eq!(hg1["device"]["sw_version"], "425");
         let key = running.key("outside_temp");
         let outside_temp = &hg1["components"][&key];
         assert_eq!(outside_temp["unique_id"], format!("thermagate_0180_{key}"));
@@ -443,7 +461,7 @@ mod tests {
             running.retained("homeassistant/device/thermagate_0300/config"),
             None
         );
-        assert_eq!(running.publisher.entities.len(), 8);
+        assert_eq!(running.publisher.entities.lock().unwrap().len(), 8);
     }
 
     #[tokio::test]

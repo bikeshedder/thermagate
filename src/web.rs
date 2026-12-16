@@ -12,12 +12,13 @@ use rust_embed::Embed;
 use serde::Serialize;
 use socketcan::EmbeddedFrame;
 use socketioxide::{SocketIo, extract::SocketRef};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 use tower_http::cors::CorsLayer;
 use tracing::{info, warn};
 
 use crate::{
+    bus_scan::{BusScanner, ScanError, ScanState},
     can::{
         self,
         driver::{CanDriver, ReceivedMessage},
@@ -39,6 +40,7 @@ struct AppState {
     pub catalog: Arc<Catalog>,
     pub params: Params,
     pub can: Arc<CanDriver>,
+    pub scanner: Arc<BusScanner>,
 }
 
 pub async fn run_server(
@@ -46,6 +48,7 @@ pub async fn run_server(
     catalog: Arc<Catalog>,
     params_data: Params,
     can: Arc<CanDriver>,
+    scanner: Arc<BusScanner>,
 ) {
     let (io_svc, io) = SocketIo::new_svc();
     io.ns("/", {
@@ -61,15 +64,18 @@ pub async fn run_server(
 
     tokio::spawn(can_sender(catalog.clone(), can.rx(), io.clone()));
     tokio::spawn(param_sender(params_data.tx.subscribe(), io.clone()));
+    tokio::spawn(bus_scan_sender(scanner.subscribe(), io.clone()));
 
     let app = Router::new() //
         .route("/api/v1/catalog", get(get_catalog))
         .route("/api/v1/params", get(params))
         .route("/api/v1/can_monitor", get(can_monitor))
+        .route("/api/v1/bus_scan", get(get_bus_scan).post(post_bus_scan))
         .with_state(AppState {
             catalog: catalog.clone(),
             can: can.clone(),
             params: params_data,
+            scanner,
         })
         .route_service("/socket.io/", io_svc)
         .layer(CorsLayer::permissive())
@@ -99,7 +105,7 @@ async fn static_handler(uri: Uri) -> impl IntoResponse {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Device {
     pub id: u16,
     pub name: String,
@@ -217,4 +223,31 @@ async fn can_monitor(state: State<AppState>) -> impl IntoResponse {
     let stream = BroadcastStream::new(state.can.rx())
         .map(|msg| msg.map(|m| sse::Event::default().json_data(*m).unwrap()));
     Sse::new(stream)
+}
+
+async fn bus_scan_sender(mut rx: watch::Receiver<ScanState>, io: SocketIo) {
+    while rx.changed().await.is_ok() {
+        let state = rx.borrow_and_update().clone();
+        warn_if_err(
+            io.emit("bus_scan", &state).await,
+            "io.emit(\"bus_scan\", ...) failed",
+        );
+    }
+}
+
+async fn get_bus_scan(state: State<AppState>) -> impl IntoResponse {
+    Json(state.scanner.state())
+}
+
+/// Scans the bus and returns the result.
+async fn post_bus_scan(state: State<AppState>) -> impl IntoResponse {
+    match state.scanner.scan().await {
+        Ok(result) => Json(result).into_response(),
+        Err(e @ ScanError::NotConnected) => {
+            (StatusCode::SERVICE_UNAVAILABLE, e.to_string()).into_response()
+        }
+        Err(e @ ScanError::Shutdown) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
 }

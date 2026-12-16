@@ -467,3 +467,4 @@ Mix: outsidetemp Sensor"
 0x0010,mystery_0010,,,,HG1,,,Mystery 0x0010,Mystery 0x0010,i16,,,,,,TRUE,FALSE,
 0x093c,mystery_093c,,,,HG1,,,Mystery 0x093c,Mystery 0x093c,i16,,,,,,TRUE,FALSE,
 0xc0b4,mystery_c0b4,,,,HG1,,,Mystery 0xc0b4,Mystery 0xc0b4,i16,,,,,,TRUE,FALSE,
+0x02f3,module_id,,(All Devices),,,,,Module ID,Modulkennung,u16,,,,,,TRUE,FALSE,"Requested by the RoCon bus scan. Built-in modules answer 0x0300, the external mixer 0x0601: maybe the type in the high byte and the index in the low byte (unconfirmed)"
