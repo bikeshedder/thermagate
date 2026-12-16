@@ -82,7 +82,7 @@ thermagate keeps a history in an SQLite database (`[history] path`, default `the
 
 - **Settings changes**: every change of a writable param, with the old and the new value and who made it: the web interface, Home Assistant, another device on the bus (the RoCon's control panel), or `detected` (changed while nobody was watching, e.g. while thermagate wasn't running).
 - **Statistics** of the values: min, average and max per minute (kept 14 days), per 5 minutes (kept a year) and per hour (kept forever) of measurements; the transitions of states (`mode`, `status_compressor`); the values of counters (energy, run times).
-- **Derived values**, recorded like measurements: `delta_t` (supply − return, while water flows), `heat_power` (volume flow × delta T), `feed_deviation` (supply − target while heating), `hc2_feed_deviation` (mixer circuit). 
+- **Derived values**, recorded like measurements and published like values (MQTT `thermagate/state/hg1/heat_power`, web API device `derived`): `delta_t` (supply − return, while water flows), `heat_power` (volume flow × delta T), `feed_deviation` (supply − target while heating), `hc2_feed_deviation` (mixer circuit). 
 - **The heat pump's monthly statistics**, read once a day, so they are kept beyond its 12 months.
 
 ```toml

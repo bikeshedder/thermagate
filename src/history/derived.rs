@@ -17,6 +17,8 @@ pub type Condition = (Device, &'static str, Test);
 /// A value worked out from params
 pub struct Derived {
     pub name: &'static str,
+    /// English, German
+    pub label: (&'static str, &'static str),
     pub unit: Unit,
     /// Decimals of the stored integers
     pub scale: u32,
@@ -57,6 +59,7 @@ fn on(v: f64) -> bool {
 pub const DERIVED: &[Derived] = &[
     Derived {
         name: "delta_t",
+        label: ("Delta T", "Spreizung"),
         unit: Unit::Kelvin,
         scale: 2,
         inputs: &[
@@ -68,6 +71,7 @@ pub const DERIVED: &[Derived] = &[
     },
     Derived {
         name: "heat_power",
+        label: ("Heat output", "Heizleistung"),
         unit: Unit::KiloWatt,
         scale: 3,
         inputs: &[
@@ -80,6 +84,7 @@ pub const DERIVED: &[Derived] = &[
     },
     Derived {
         name: "feed_deviation",
+        label: ("Supply deviation", "Abweichung Vorlauf"),
         unit: Unit::Kelvin,
         scale: 2,
         inputs: &[
@@ -91,6 +96,7 @@ pub const DERIVED: &[Derived] = &[
     },
     Derived {
         name: "hc2_feed_deviation",
+        label: ("Supply deviation mixer 2", "Abweichung Vorlauf Mischer 2"),
         unit: Unit::Kelvin,
         scale: 2,
         inputs: &[

@@ -153,13 +153,9 @@ pub struct Plan {
 }
 
 pub fn plan(config: &Config, catalog: &Catalog, entities: &[LegacyEntity]) -> Plan {
-    let published: HashSet<(String, u16)> = selection::devices()
-        .flat_map(|device| {
-            selection::selection(catalog, device)
-                .into_iter()
-                .filter(|(_, tier)| tier.published())
-                .map(move |(param, _)| (device.key(), param.id))
-        })
+    let published: HashSet<(String, u16)> = selection::all(catalog)
+        .filter(|(_, _, tier)| tier.published())
+        .map(|(device, param, _)| (device.key(), param.id))
         .collect();
     let root = config.device.id.as_str();
     let mut plan = Plan::default();

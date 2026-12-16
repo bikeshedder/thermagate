@@ -39,6 +39,9 @@ history: see "Upgrading from thermagate 0.2" in the README.
   changes logged; a few settings are published as controls (operating
   mode, temperature targets, 1× hot water, party, absent). `[[params]]` is
   gone. Params seen on the bus are no longer announced.
+- The derived values (delta T, heat output, supply deviation) are live
+  values: in the web API (device `derived`), on MQTT and as Home Assistant
+  sensors of HG1.
 - New configuration layout: `[device]`, `[mqtt]` and `[home_assistant]`.
   `thermagate check-config` lists what moved.
 - Rust 1.100 is required.

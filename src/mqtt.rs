@@ -29,6 +29,7 @@ use crate::{
     can::{device::Device, driver::BusState},
     catalog::param::{Param, ParamType},
     config::{Config, Language},
+    history::derived::{DERIVED, Derived},
     model::{unit::Unit, value::Value},
 };
 
@@ -81,6 +82,8 @@ struct Entity {
 /// Publishes the values of the configured params.
 pub struct Publisher {
     entities: Mutex<Entities>,
+    /// The derived values (heat output, delta T), on the HG1 device
+    derived: Mutex<HashMap<&'static str, State<DynValue>>>,
     handle: DeviceHandle<Command>,
     /// The name of the gateway, which prefixes the device names.
     name: String,
@@ -125,6 +128,7 @@ impl Publisher {
         Ok((
             Self {
                 entities: Mutex::default(),
+                derived: Mutex::default(),
                 handle,
                 name: config.device.name.clone(),
                 language: config.language,
@@ -157,9 +161,25 @@ impl Publisher {
                 ((device, param.id), entity)
             })
             .collect();
+        let derived: Vec<_> = if device == Device::HG1 {
+            DERIVED
+                .iter()
+                .map(|def| (def.name, add_derived(&mut child, def, self.language)))
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.handle.add_child(self.handle.id(), child).await?;
         self.entities.lock().unwrap().extend(entities);
+        self.derived.lock().unwrap().extend(derived);
         Ok(())
+    }
+
+    /// Publishes a derived value (`heat_power`, …)
+    pub fn publish_derived(&self, name: &str, value: f64) {
+        if let Some(state) = self.derived.lock().unwrap().get(name) {
+            state.publish(DynValue::Float(value));
+        }
     }
 
     /// Publishes the value of `param` of `device`; unknown if `None`. Does
@@ -224,6 +244,23 @@ fn add_param(
             set.sensor::<String>(id).key(key).name(name).into()
         }
     }
+}
+
+/// Adds the sensor of a derived value, keyed by its name (param IDs are
+/// hex numbers, so they can't collide)
+fn add_derived(set: &mut EntitySet<Command>, def: &Derived, language: Language) -> State<DynValue> {
+    let (hass_unit, _, device_class) = hass_unit(def.unit, false);
+    let name = match language {
+        Language::DE => def.label.1,
+        Language::EN => def.label.0,
+    };
+    set.sensor::<f64>(def.name)
+        .key(def.name)
+        .name(name)
+        .unit(hass_unit)
+        .state_class(StateClass::Measurement)
+        .maybe(device_class, |sensor, class| sensor.device_class(class))
+        .into()
 }
 
 fn label(param: &Param, language: Language) -> String {
@@ -345,7 +382,7 @@ fn with_unit<'a, T: Numeric<ControlClass = NumberDeviceClass>>(
     let Some(unit) = param.unit() else {
         return control;
     };
-    let control = control.unit(hass_unit(unit, param).0);
+    let control = control.unit(hass_unit(unit, param.write).0);
     match unit {
         // a difference: not converted as an absolute temperature
         Unit::Kelvin => control.device_class(NumberDeviceClass::TemperatureDelta),
@@ -367,10 +404,7 @@ fn write_text(value: &DynValue, scale: u32, liters_per_hour: bool) -> String {
 
 /// Home Assistant's unit of `unit`, with the state class and device class
 /// where they differ from heinzel's defaults.
-fn hass_unit(
-    unit: Unit,
-    param: &Param,
-) -> (HassUnit, Option<StateClass>, Option<SensorDeviceClass>) {
+fn hass_unit(unit: Unit, write: bool) -> (HassUnit, Option<StateClass>, Option<SensorDeviceClass>) {
     match unit {
         Unit::DegCelsius => (UnitOfTemperature::Celsius.into(), None, None),
         // A temperature *difference* (hysteresis, spread): converted as a
@@ -392,7 +426,7 @@ fn hass_unit(
         // Read-only hours are operating hours, which only increase.
         Unit::Hours => (
             UnitOfTime::Hours.into(),
-            (!param.write).then_some(StateClass::TotalIncreasing),
+            (!write).then_some(StateClass::TotalIncreasing),
             None,
         ),
         Unit::Percent => (UnitOfRatio::Percentage.into(), None, None),
@@ -413,7 +447,7 @@ where
     T: Numeric<SensorClass = SensorDeviceClass>,
 {
     if let Some(unit) = param.unit() {
-        let (hass_unit, state_class, device_class) = hass_unit(unit, param);
+        let (hass_unit, state_class, device_class) = hass_unit(unit, param.write);
         sensor = sensor
             .unit(hass_unit)
             .maybe(state_class, |sensor, class| sensor.state_class(class))
@@ -629,6 +663,14 @@ mod tests {
             None
         );
         assert_eq!(running.publisher.entities.lock().unwrap().len(), 8);
+        let heat_power = &hg1["components"]["heat_power"];
+        assert_eq!(heat_power["unique_id"], "thermagate_0180_heat_power");
+        assert_eq!(heat_power["unit_of_measurement"], "kW");
+        assert_eq!(heat_power["state_class"], "measurement");
+        assert_eq!(
+            hg1["components"]["delta_t"]["device_class"],
+            "temperature_delta"
+        );
     }
 
     #[tokio::test]

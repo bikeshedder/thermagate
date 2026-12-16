@@ -17,10 +17,10 @@ use super::{
     Event, HistoryError, Kind, PLAUSIBLE_TIME, Source,
     buffer::Buffer,
     db::Db,
-    derived::{self, Pairer},
+    derived::{self, Derived},
     kind,
     months::{self, Months},
-    raw, scale, unix_now,
+    raw, unix_now,
 };
 use crate::{
     can::{device::Device, param::CanParam},
@@ -44,7 +44,6 @@ pub(super) struct Writer {
     rx: Receiver<Event>,
     /// The params configured to be recorded
     recorded: HashSet<(Device, u16)>,
-    pairer: Pairer,
     months: Months,
     /// (device, param) → series ID
     series: HashMap<(String, String), i64>,
@@ -52,7 +51,6 @@ pub(super) struct Writer {
     settings: HashMap<(String, u16), u16>,
     attributions: HashMap<(Device, u16), (Source, Instant)>,
     flush_interval: Duration,
-    max_skew: i64,
     retention_1m: i64,
     retention_5m: i64,
     tz: TimeZone,
@@ -68,7 +66,6 @@ impl Writer {
         catalog: Arc<Catalog>,
         rx: Receiver<Event>,
         recorded: HashSet<(Device, u16)>,
-        pairer: Pairer,
         config: &HistoryConfig,
         tz: TimeZone,
     ) -> Result<Self, HistoryError> {
@@ -88,13 +85,11 @@ impl Writer {
             catalog,
             rx,
             recorded,
-            pairer,
             months: Months::default(),
             series: HashMap::new(),
             settings,
             attributions: HashMap::new(),
             flush_interval: config.flush_interval,
-            max_skew: config.max_skew.as_secs() as i64,
             retention_1m: i64::from(config.retention_1m) * 86400,
             retention_5m: i64::from(config.retention_5m) * 86400,
             tz,
@@ -118,6 +113,7 @@ impl Writer {
                     data,
                     t,
                 }) => self.sample(device, param, data, t),
+                Ok(Event::Derived { def, t, value }) => self.derived(def, t, value),
                 Ok(Event::Attribute {
                     device,
                     param,
@@ -247,16 +243,6 @@ impl Writer {
         let Some(raw) = param.decode(data).as_ref().and_then(raw) else {
             return;
         };
-        let value = raw as f64 / 10f64.powi(scale(param) as i32);
-        for (def, t, value) in self.pairer.sample(device, id, value, t, self.max_skew) {
-            if let Some(series) = self.series_id(derived::DEVICE, def.name) {
-                self.buffer.write().expect("history buffer").sample(
-                    series,
-                    t,
-                    derived::raw(def, value),
-                );
-            }
-        }
         if !self.recorded.contains(&(device, id)) {
             return;
         }
@@ -273,6 +259,19 @@ impl Writer {
             }
             Kind::Measurement => buffer.sample(series, t, raw),
             Kind::Setting => unreachable!(),
+        }
+    }
+
+    fn derived(&mut self, def: &'static Derived, t: i64, value: f64) {
+        if t < PLAUSIBLE_TIME {
+            return;
+        }
+        if let Some(series) = self.series_id(derived::DEVICE, def.name) {
+            self.buffer.write().expect("history buffer").sample(
+                series,
+                t,
+                derived::raw(def, value),
+            );
         }
     }
 
@@ -345,7 +344,6 @@ mod tests {
             .iter()
             .map(|(d, name)| (*d, catalog.param_by_name(name).unwrap().id))
             .collect();
-        let (pairer, _) = Pairer::new(&catalog, &HashSet::new());
         let (_, rx) = mpsc::sync_channel(1);
         Writer::new(
             Db::open_in_memory().unwrap(),
@@ -353,7 +351,6 @@ mod tests {
             catalog,
             rx,
             recorded,
-            pairer,
             &config.history,
             TimeZone::UTC,
         )

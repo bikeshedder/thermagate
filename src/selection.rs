@@ -149,6 +149,15 @@ pub fn selection(catalog: &Catalog, device: Device) -> Vec<(&Param, Tier)> {
         .collect()
 }
 
+/// The params every device that may have params reads
+pub fn all(catalog: &Catalog) -> impl Iterator<Item = (Device, &Param, Tier)> {
+    devices().flat_map(move |device| {
+        selection(catalog, device)
+            .into_iter()
+            .map(move |(param, tier)| (device, param, tier))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

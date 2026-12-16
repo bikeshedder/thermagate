@@ -30,8 +30,8 @@ use crate::{
     catalog::{Catalog, pages::Page, param::Param as CatalogParam},
     commands::gateway::{Params, WriteError},
     config::HttpConfig,
-    history::{History, HistoryError, Source, unix_now},
-    model::value::Value,
+    history::{History, HistoryError, Source, derived::DERIVED, unix_now},
+    model::{string::MultilingualString, unit::Unit, value::Value},
     utils::warn_if_err,
 };
 
@@ -279,6 +279,16 @@ async fn param_sender(mut rx: broadcast::Receiver<Arc<ParamUpdate>>, io: SocketI
 struct WebCatalog<'a> {
     params: &'a Vec<CatalogParam>,
     pages: Vec<Page>,
+    /// The values worked out from several params (device `derived`)
+    derived: Vec<DerivedInfo>,
+}
+
+#[derive(Debug, Serialize)]
+struct DerivedInfo {
+    name: &'static str,
+    label: MultilingualString,
+    unit: Unit,
+    scale: u32,
 }
 
 async fn get_catalog(state: State<AppState>) -> impl IntoResponse {
@@ -286,6 +296,18 @@ async fn get_catalog(state: State<AppState>) -> impl IntoResponse {
     let config = WebCatalog {
         params: &state.catalog.params,
         pages: state.catalog.pages.clone(),
+        derived: DERIVED
+            .iter()
+            .map(|d| DerivedInfo {
+                name: d.name,
+                label: MultilingualString {
+                    en: Intern::from_ref(d.label.0),
+                    de: Intern::from_ref(d.label.1),
+                },
+                unit: d.unit,
+                scale: d.scale,
+            })
+            .collect(),
     };
     Json(config).into_response()
 }
@@ -488,7 +510,10 @@ mod tests {
         let q: StatesQuery = query("/?device=hg1&param=mode&from=1&to=2");
         assert_eq!(range(q.from, q.to), (1, 2));
         let q: SettingsLogQuery = query("/?limit=5&to=100");
-        assert_eq!((q.limit, range(q.from, q.to)), (Some(5), (100 - 86400, 100)));
+        assert_eq!(
+            (q.limit, range(q.from, q.to)),
+            (Some(5), (100 - 86400, 100))
+        );
         let q: Range = query("/?from=7");
         assert_eq!(q.from, Some(7));
     }

@@ -7,6 +7,7 @@ use std::{
 
 use heinzel_sdk::Commands;
 use internment::Intern;
+use rust_decimal::Decimal;
 use serde::{Serialize, ser::SerializeMap};
 use tokio::{
     sync::{Mutex, broadcast, mpsc, oneshot},
@@ -25,11 +26,14 @@ use crate::{
     catalog::{Catalog, param::Param as CatalogParam},
     commands::migrate_hass,
     config::{Config, QueryConfig},
-    history::{self, Recorder, Source},
+    history::{
+        self, Recorder, Source,
+        derived::{self, Derived},
+    },
     model::value::Value,
     mqtt::{self, Publisher},
     selection::{self, Tier},
-    web::{ParamInfo, ParamUpdate, run_server},
+    web::{self, ParamInfo, ParamUpdate, run_server},
 };
 
 #[derive(Debug, Clone)]
@@ -313,6 +317,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         can.rx(),
         publisher.clone(),
         catalog.clone(),
+        config.history.max_skew,
     ));
     tokio::spawn(read_params(
         params.clone(),
@@ -683,12 +688,53 @@ async fn write_param(
     }
 }
 
+/// The device of the derived values in the web API
+fn derived_device() -> web::Device {
+    web::Device {
+        id: 0,
+        name: derived::DEVICE.to_owned(),
+    }
+}
+
+impl Params {
+    /// A derived value came out: keeps it like a param's value, records and
+    /// publishes it
+    async fn derived(&self, def: &'static Derived, t: i64, value: f64, publisher: &Publisher) {
+        self.recorder.derived(def, t, value);
+        publisher.publish_derived(def.name, value);
+        let raw = derived::raw(def, value);
+        let received = Param::Value(
+            Some(Value::Dec(Decimal::new(raw, def.scale))),
+            SystemTime::now(),
+            (raw.clamp(i16::MIN.into(), i16::MAX.into()) as i16).to_be_bytes(),
+        );
+        let name = Intern::from_ref(def.name);
+        self.values
+            .lock()
+            .await
+            .entry(derived::DEVICE.to_owned())
+            .or_default()
+            .insert(name, received.clone());
+        let _ = self.tx.send(Arc::new(ParamUpdate {
+            device: derived_device(),
+            param: ParamInfo { id: 0, name },
+            value: received,
+        }));
+    }
+}
+
 async fn recv_params(
     params: Params,
     mut rx: broadcast::Receiver<ReceivedMessage>,
     publisher: Arc<Publisher>,
     catalog: Arc<Catalog>,
+    max_skew: Duration,
 ) {
+    let queried = selection::all(&catalog)
+        .map(|(device, param, _)| (device, param.id))
+        .collect();
+    let (mut pairer, _) = derived::Pairer::new(&catalog, &queried);
+    let max_skew = max_skew.as_secs() as i64;
     while let Ok(message) = rx.recv().await {
         let Some((param, value)) = message.decode_param(&catalog) else {
             continue;
@@ -746,6 +792,15 @@ async fn recv_params(
                     param: param.into(),
                     value: received,
                 }));
+                if let Some(raw) = value.as_ref().and_then(history::raw) {
+                    let value = raw as f64 / 10f64.powi(history::scale(param) as i32);
+                    let t = history::unix_now();
+                    for (def, t, value) in
+                        pairer.sample(message.sender, param.id, value, t, max_skew)
+                    {
+                        params.derived(def, t, value, &publisher).await;
+                    }
+                }
             }
             // someone else changed a value: read what the device took
             MessageType::Set if message.sender != Device::TG => {

@@ -6,7 +6,6 @@
 //! clustered by time. See `sql/001_init.sql`.
 
 use std::{
-    collections::HashSet,
     sync::{
         Arc, RwLock,
         atomic::{AtomicI64, Ordering},
@@ -168,6 +167,12 @@ pub fn unix_now() -> i64 {
 }
 
 enum Event {
+    /// A value worked out from several params
+    Derived {
+        def: &'static derived::Derived,
+        t: i64,
+        value: f64,
+    },
     /// A value a device answered with
     Sample {
         device: Device,
@@ -206,6 +211,11 @@ impl Recorder {
             data,
             t: unix_now(),
         });
+    }
+
+    /// A derived value (see `derived::Pairer`) came out as `value` at `t`
+    pub fn derived(&self, def: &'static derived::Derived, t: i64, value: f64) {
+        self.send(Event::Derived { def, t, value });
     }
 
     /// The next change of `param` of `device` comes from `source`
@@ -256,20 +266,10 @@ impl Recorder {
 pub fn start(config: &Config, catalog: Arc<Catalog>) -> Result<(Recorder, History), HistoryError> {
     let history = &config.history;
     let tz = history.time_zone()?;
-    let mut recorded = HashSet::new();
-    let mut queried = HashSet::new();
-    for device in selection::devices() {
-        for (param, tier) in selection::selection(&catalog, device) {
-            if tier.recorded() {
-                recorded.insert((device, param.id));
-            }
-            queried.insert((device, param.id));
-        }
-    }
-    let (pairer, disabled) = derived::Pairer::new(&catalog, &queried);
-    for (name, missing) in disabled {
-        warn!("Not recording the derived value {name}: {missing} isn't queried");
-    }
+    let recorded = selection::all(&catalog)
+        .filter(|(_, _, tier)| tier.recorded())
+        .map(|(device, param, _)| (device, param.id))
+        .collect();
     let db = db::Db::open(&history.path)?;
     let buffer = Arc::new(RwLock::new(buffer::Buffer::default()));
     let (tx, rx) = mpsc::sync_channel(QUEUE_SIZE);
@@ -279,7 +279,6 @@ pub fn start(config: &Config, catalog: Arc<Catalog>) -> Result<(Recorder, Histor
         catalog.clone(),
         rx,
         recorded,
-        pairer,
         history,
         tz.clone(),
     )?;
