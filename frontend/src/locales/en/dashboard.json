@@ -48,5 +48,16 @@
   "today.heating": "Heat for heating",
   "today.hotWater": "Heat for hot water",
   "today.electrical": "Electrical energy",
-  "today.backupHeater": "Backup heater"
+  "today.backupHeater": "Backup heater",
+  "history.title": "History",
+  "history.range": "Time range",
+  "history.day": "Day",
+  "history.week": "Week",
+  "history.month": "Month",
+  "history.supply": "Supply",
+  "history.return": "Return",
+  "history.hotWater": "Hot water",
+  "history.outside": "Outside",
+  "history.unknown": "Not recorded",
+  "history.empty": "No history recorded yet."
 }

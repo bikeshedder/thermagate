@@ -48,5 +48,16 @@
   "today.heating": "Wärme Heizung",
   "today.hotWater": "Wärme Warmwasser",
   "today.electrical": "Elektrische Energie",
-  "today.backupHeater": "Heizstab"
+  "today.backupHeater": "Heizstab",
+  "history.title": "Verlauf",
+  "history.range": "Zeitraum",
+  "history.day": "Tag",
+  "history.week": "Woche",
+  "history.month": "Monat",
+  "history.supply": "Vorlauf",
+  "history.return": "Rücklauf",
+  "history.hotWater": "Warmwasser",
+  "history.outside": "Außen",
+  "history.unknown": "Nicht aufgezeichnet",
+  "history.empty": "Noch kein Verlauf aufgezeichnet."
 }

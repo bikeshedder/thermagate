@@ -2,6 +2,7 @@ import { Grid, ObjectHeader, PageContent, Stack, useDevice } from "@kiesel-ui/ki
 import { Gauge as GaugeIcon } from "lucide";
 import { createEffect } from "solid-js";
 import { FlowCard } from "../components/dashboard/FlowCard";
+import { HistoryCard } from "../components/dashboard/HistoryCard";
 import { ModeCard } from "../components/dashboard/ModeCard";
 import { StatusCard } from "../components/dashboard/StatusCard";
 import { TodayCard } from "../components/dashboard/TodayCard";
@@ -36,6 +37,7 @@ export function Dashboard() {
             <FlowCard />
             <TodayCard />
           </Grid>
+          <HistoryCard />
         </Stack>
       </PageContent>
     </>
