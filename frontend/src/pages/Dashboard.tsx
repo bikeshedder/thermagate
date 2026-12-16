@@ -1,11 +1,14 @@
 import { Grid, ObjectHeader, PageContent, Stack, useDevice } from "@kiesel-ui/kiesel";
 import { Gauge as GaugeIcon } from "lucide";
-import { createEffect } from "solid-js";
+import { For, createEffect } from "solid-js";
+import { CircuitCard } from "../components/dashboard/CircuitCard";
 import { FlowCard } from "../components/dashboard/FlowCard";
 import { HistoryCard } from "../components/dashboard/HistoryCard";
+import { HotWaterCard } from "../components/dashboard/HotWaterCard";
 import { ModeCard } from "../components/dashboard/ModeCard";
 import { StatusCard } from "../components/dashboard/StatusCard";
 import { TodayCard } from "../components/dashboard/TodayCard";
+import { useParamState } from "../contexts/params";
 import { useSocket } from "../contexts/socket";
 import { t } from "../i18n";
 
@@ -20,6 +23,14 @@ const SETTINGS = [
 export function Dashboard() {
   const { socket, connected } = useSocket();
   const device = useDevice();
+  const state = useParamState();
+  // the heating circuits with values: HC1, and the mixers found on the bus
+  const circuits = () =>
+    Object.keys(state.devices)
+      .map((key) => /^hc(\d+)$/.exec(key))
+      .filter((m): m is RegExpExecArray => !!m && state.devices[m[0]]?.feed_temp_hc_target !== undefined)
+      .map((m) => Number(m[1]))
+      .sort((a, b) => a - b);
   createEffect(
     () => connected(),
     (on) => {
@@ -38,6 +49,10 @@ export function Dashboard() {
             <TodayCard />
           </Grid>
           <HistoryCard />
+          <Grid min="340px" fit gap={5}>
+            <HotWaterCard />
+            <For each={circuits()}>{(n) => <CircuitCard number={n} />}</For>
+          </Grid>
         </Stack>
       </PageContent>
     </>
