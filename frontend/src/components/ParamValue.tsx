@@ -1,7 +1,7 @@
 import { Badge, Icon, Spinner, useI18n, useLocale } from "@kiesel-ui/kiesel";
-import { Ban as BanIcon, CircleHelp as CircleHelpIcon } from "lucide";
+import { Ban as BanIcon, CircleHelp as CircleHelpIcon, TimerOff as TimerOffIcon } from "lucide";
 import type { JSX } from "@solidjs/web";
-import { Show } from "solid-js";
+import { Match, Switch } from "solid-js";
 import { type CatalogParam, type Unit, localized, unitOf, variantsOf } from "../contexts/catalog";
 import { t } from "../i18n";
 import type { ParamValue as ParamValueType, Time, Value } from "../schema";
@@ -68,22 +68,21 @@ export function ValueView(props: { value: Value | undefined; param?: CatalogPara
 
 /**
  * A param's value as the gateway holds it: a spinner while a request for it
- * is on the bus ("Loading"), a question mark while nothing has asked for it
- * yet – the gateway only knows the params it queries and those other devices
- * ask for.
+ * is on the bus ("Loading"), a timer when the device didn't answer it, a
+ * question mark while nothing has asked for it yet – the gateway only knows
+ * the params it queries and those other devices ask for.
  */
 export function ParamValue(props: { value: ParamValueType | undefined; param?: CatalogParam }): JSX.Element {
-  const known = () => (props.value === undefined || props.value === "Loading" ? undefined : props.value);
+  const known = () => (typeof props.value === "object" ? props.value : undefined);
   return (
-    <Show
-      when={known()}
-      fallback={
-        <Show when={props.value === "Loading"} fallback={<Icon icon={CircleHelpIcon} tone="unknown" label={t("value.unread")} tip={t("value.unreadHint")} />}>
-          <Spinner label={t("value.loading")} />
-        </Show>
-      }
-    >
-      {(value) => <ValueView value={value().Value} param={props.param} />}
-    </Show>
+    <Switch fallback={<Icon icon={CircleHelpIcon} tone="unknown" label={t("value.unread")} tip={t("value.unreadHint")} />}>
+      <Match when={known()}>{(value) => <ValueView value={value().Value} param={props.param} />}</Match>
+      <Match when={props.value === "Loading"}>
+        <Spinner label={t("value.loading")} />
+      </Match>
+      <Match when={props.value === "NoAnswer"}>
+        <Icon icon={TimerOffIcon} tone="warning" label={t("value.noAnswer")} tip={t("value.noAnswerHint")} />
+      </Match>
+    </Switch>
   );
 }

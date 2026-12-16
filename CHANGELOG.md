@@ -59,6 +59,8 @@ history: see "Upgrading from thermagate 0.2" in the README.
 - Home Assistant entity names use the configured `language`; they were
   always German.
 - CAN monitor: the sender and receiver filters never matched a message.
+- Web UI: a param the device doesn't answer shows "No answer" instead of a
+  spinner that never stops.
 
 ## [0.2.2] - 2026-03-11
 

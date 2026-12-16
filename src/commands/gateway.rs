@@ -25,14 +25,19 @@ use crate::{
     config::Config,
     model::value::Value,
     mqtt::Publisher,
-    web::{ParamUpdate, run_server},
+    web::{ParamInfo, ParamUpdate, run_server},
 };
 
 #[derive(Debug, Clone, Serialize)]
 pub enum Param {
     Loading,
+    /// Asked for, but the device didn't answer
+    NoAnswer,
     Value(Option<Value>),
 }
+
+/// How long a request seen on the bus may wait for its response
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 
 type Values = HashMap<String, HashMap<Intern<String>, Param>>;
 
@@ -40,6 +45,30 @@ type Values = HashMap<String, HashMap<Intern<String>, Param>>;
 pub struct Params {
     pub values: Arc<Mutex<Values>>,
     pub tx: broadcast::Sender<Arc<ParamUpdate>>,
+}
+
+impl Params {
+    /// A param still waiting for its value gets no answer.
+    async fn no_answer(&self, device: Device, param: ParamInfo) {
+        {
+            let mut values = self.values.lock().await;
+            let Some(value) = values
+                .get_mut(&device.key())
+                .and_then(|values| values.get_mut(&param.name))
+            else {
+                return;
+            };
+            if !matches!(value, Param::Loading) {
+                return;
+            }
+            *value = Param::NoAnswer;
+        }
+        let _ = self.tx.send(Arc::new(ParamUpdate {
+            device: device.into(),
+            param,
+            value: Param::NoAnswer,
+        }));
+    }
 }
 
 pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::error::Error>> {
@@ -69,6 +98,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         catalog.clone(),
     ));
     tokio::spawn(query_params(
+        params.clone(),
         queries_rx,
         config.query.timeout,
         catalog.clone(),
@@ -172,6 +202,7 @@ pub struct Query {
 /// are sent one at a time; a slow bus delays the next ones instead of
 /// sending them in bursts.
 async fn query_params(
+    params: Params,
     mut new: mpsc::UnboundedReceiver<Query>,
     timeout: Duration,
     catalog: Arc<Catalog>,
@@ -206,6 +237,7 @@ async fn query_params(
                     }
                     Err(GetError::Timeout) => {
                         warn!("Timeout while getting parameter {}.{param}", query.device);
+                        params.no_answer(query.device, param.into()).await;
                     }
                     Ok(_) => {}
                 }
@@ -232,7 +264,7 @@ async fn recv_params(
         }
         match message.r#type {
             MessageType::Request => {
-                if let Entry::Vacant(e) = params
+                let waiting = match params
                     .values
                     .lock()
                     .await
@@ -240,7 +272,20 @@ async fn recv_params(
                     .or_default()
                     .entry(param.name)
                 {
-                    e.insert(Param::Loading);
+                    Entry::Vacant(e) => {
+                        e.insert(Param::Loading);
+                        true
+                    }
+                    Entry::Occupied(e) => matches!(e.get(), Param::Loading),
+                };
+                if waiting {
+                    let params = params.clone();
+                    let device = message.receiver;
+                    let param = param.into();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(ANSWER_TIMEOUT).await;
+                        params.no_answer(device, param).await;
+                    });
                 }
             }
             MessageType::Response => {

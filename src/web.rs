@@ -126,7 +126,7 @@ pub struct CanParam {
     pub name: Option<Intern<String>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub struct ParamInfo {
     pub id: u16,
     pub name: Intern<String>,

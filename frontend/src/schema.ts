@@ -81,6 +81,7 @@ export type Value = z.infer<typeof Value>
 export const ParamValue = z.union([
     z.object({ Value: Value }),
     z.literal("Loading"),
+    z.literal("NoAnswer"),
 ])
 export type ParamValue = z.infer<typeof ParamValue>
 
