@@ -14,5 +14,9 @@
   "catalog.error": "Der Katalog konnte nicht geladen werden",
   "notFound.title": "Seite nicht gefunden",
   "notFound.description": "Unter {$path} gibt es keine Seite.",
-  "notFound.home": "Zur Übersicht"
+  "notFound.home": "Zur Übersicht",
+  "jump.label": "Springen zu…",
+  "jump.placeholder": "Seiten und Parameter suchen…",
+  "jump.pages": "Seiten",
+  "jump.params": "Parameter"
 }

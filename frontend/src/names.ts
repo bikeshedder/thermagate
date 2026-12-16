@@ -23,6 +23,39 @@ export function deviceName(key: string): string {
   return DEVICE_NAMES.get(key) ?? key.toUpperCase();
 }
 
+/** Fixed addresses of the devices that are one of a kind */
+const DEVICE_IDS = new Map([
+  ["rocon", 0x10a],
+  ["hcx", 0x379],
+  ["outdoor", 0x500],
+  ["hcmx", 0x679],
+  ["g1", 0x69d],
+  ["rocon2", 0x69e],
+  ["tg", 0x6fe],
+]);
+/** The numbered devices: their first address (HG1 0x180 … HG8 0x187) and how many there are */
+const DEVICE_RANGES: [RegExp, number, number][] = [
+  [/^hg(\d+)$/, 0x180, 8],
+  [/^hcm(\d+)$/, 0x600, 16],
+  [/^hc(\d+)$/, 0x300, 16],
+];
+
+/** A device's CAN address by its key ("hg1" → 0x180) – as the gateway's device list has them */
+export function deviceId(key: string): number | undefined {
+  const fixed = DEVICE_IDS.get(key);
+  if (fixed !== undefined) return fixed;
+  for (const [pattern, first, count] of DEVICE_RANGES) {
+    const n = Number(pattern.exec(key)?.[1]);
+    if (n >= 1 && n <= count) return first + n - 1;
+  }
+  return undefined;
+}
+
+/** A protocol ID as the bus writes it: "0x180" for a device, "0x0013" for a param */
+export function hexId(id: number, digits: number): string {
+  return `0x${id.toString(16).padStart(digits, "0")}`;
+}
+
 /** The path below /pages/ without slashes at either end ("" is the overview) */
 export function normalizePath(path: string | undefined): string {
   return (path ?? "").replace(/^\/+|\/+$/g, "");

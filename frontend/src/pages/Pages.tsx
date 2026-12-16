@@ -1,12 +1,13 @@
-import { Block, Code, CountBadge, EmptyState, Grid, List, ListItem, ObjectHeader, PageContent, Trans } from "@kiesel-ui/kiesel";
-import { useNavigate, useParams } from "@solidjs/router";
+import { Block, Code, CountBadge, EmptyState, List, ListItem, ObjectHeader, PageContent, Trans } from "@kiesel-ui/kiesel";
+import { useLocation, useNavigate, useParams } from "@solidjs/router";
 import { FileQuestion as FileQuestionIcon, House as HouseIcon } from "lucide";
 import { For, Show, createEffect, createMemo } from "solid-js";
 import { CopView } from "../components/CopView";
 import { DateSpanView } from "../components/DateSpanView";
 import { SpecialView } from "../components/SpecialView";
 import { TimeProgramView } from "../components/TimeProgramView";
-import { ParamCard } from "../components/ParamCard";
+import { paramOfAnchor, pointAt, takeJump } from "../components/JumpPalette";
+import { ParamTable } from "../components/ParamTable";
 import { useCatalog } from "../contexts/catalog";
 import { useSocket } from "../contexts/socket";
 import { t } from "../i18n";
@@ -26,6 +27,16 @@ export function Pages() {
     () => (connected() ? page()?.params : undefined),
     (pageParams) => {
       if (pageParams?.length) socket.emit("read", { params: pageParams });
+    },
+  );
+  // a jump to a param (#param-hg1.outside_temp, from the jump palette): its row, once the page is drawn – once per jump
+  const location = useLocation();
+  createEffect(
+    () => (page() ? { anchor: decodeURIComponent(location.hash.slice(1)), state: location.state } : undefined),
+    (target) => {
+      const key = target && paramOfAnchor(target.anchor);
+      if (!key || !takeJump((target.state as { jump?: unknown } | undefined)?.jump)) return;
+      requestAnimationFrame(() => pointAt(key));
     },
   );
 
@@ -80,9 +91,7 @@ export function Pages() {
               </Show>
               <Show when={!current().view && current().params?.length}>
                 <Block title={t("pages.params")} level={2}>
-                  <Grid min="300px" gap={4}>
-                    <For each={current().params} keyed={(e) => `${e.device}.${e.param}`}>{(entry) => <ParamCard device={entry().device} name={entry().param} />}</For>
-                  </Grid>
+                  <ParamTable entries={current().params ?? []} label={t("pages.params")} />
                 </Block>
               </Show>
             </>

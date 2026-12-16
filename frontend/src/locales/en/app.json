@@ -14,5 +14,9 @@
   "catalog.error": "The catalog couldn't be loaded",
   "notFound.title": "Page not found",
   "notFound.description": "There is no page at {$path}.",
-  "notFound.home": "To the overview"
+  "notFound.home": "To the overview",
+  "jump.label": "Jump to…",
+  "jump.placeholder": "Search pages and parameters…",
+  "jump.pages": "Pages",
+  "jump.params": "Parameters"
 }

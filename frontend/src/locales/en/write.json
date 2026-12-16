@@ -1,6 +1,4 @@
 {
-  "change": "Change",
-  "description": "Written to {$device}, then read back.",
   "save": "Save",
   "value": "Value",
   "inUse": "In use",

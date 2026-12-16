@@ -5,6 +5,7 @@ import {
   type Crumb,
   LanguageSwitcher,
   Loadable,
+  SearchTrigger,
   Sidebar,
   SidebarItem,
   SidebarSection,
@@ -24,7 +25,8 @@ import {
   TableProperties as TablePropertiesIcon,
   Thermometer as ThermometerIcon,
 } from "lucide";
-import { For, Loading, createMemo, createSignal } from "solid-js";
+import { For, Loading, createMemo, createSignal, onSettled } from "solid-js";
+import { JumpPalette } from "./components/JumpPalette";
 import { CatalogProvider, useCatalog } from "./contexts/catalog";
 import { ParamStateProvider } from "./contexts/params";
 import { SocketProvider, useSocket } from "./contexts/socket";
@@ -58,6 +60,18 @@ function Shell(props: { children: JSX.Element }) {
   const look = createAppearance();
   const [mobileNav, setMobileNav] = createSignal(false);
   const [collapsed, setCollapsed] = createSignal(false);
+  const [jumping, setJumping] = createSignal(false);
+  // Ctrl+K / ⌘K opens the jump palette from anywhere
+  onSettled(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setJumping(true);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  });
 
   const crumbs = createMemo((): Crumb[] => {
     const pathname = location.pathname;
@@ -89,9 +103,12 @@ function Shell(props: { children: JSX.Element }) {
           onToggleSidebar={() => setCollapsed(!collapsed())}
           sidebarOpen={!collapsed()}
           actions={
-            <Tag tone={connected() ? "success" : "danger"} dot>
-              {connected() ? t("app.connection.connected") : t("app.connection.disconnected")}
-            </Tag>
+            <>
+              <SearchTrigger label={t("app.jump.label")} shortcut="Mod+K" onClick={() => setJumping(true)} />
+              <Tag tone={connected() ? "success" : "danger"} dot>
+                {connected() ? t("app.connection.connected") : t("app.connection.disconnected")}
+              </Tag>
+            </>
           }
           wideActions={
             <>
@@ -106,6 +123,7 @@ function Shell(props: { children: JSX.Element }) {
     >
       <Loadable label={t("app.catalog.loading")} errorTitle={t("app.catalog.error")} onRetry={reload} size="lg" fill>
         {props.children}
+        <JumpPalette open={jumping()} onClose={() => setJumping(false)} />
       </Loadable>
     </AppShell>
   );

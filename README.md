@@ -75,7 +75,7 @@ Device and param names are lowercase. Values are plain payloads (`5.3`, `true`, 
 
 ## Writing params
 
-Params the catalog marks writable (the `write` column of `data/params.csv`) can be changed from the web interface (the pen on a param's card) and, if they are published, from Home Assistant and the command topic. thermagate checks the value against the param's range and steps, sends it to the device and reads it back after `[query] write_settle` (default 0.5 s): the value then shown is what the device holds. A value the device already holds isn't written again.
+Params the catalog marks writable (the `write` column of `data/params.csv`) can be changed from the web interface (click the param: its dialog has the field and Save) and, if they are published, from Home Assistant and the command topic. thermagate checks the value against the param's range and steps, sends it to the device and reads it back after `[query] write_settle` (default 0.5 s): the value then shown is what the device holds. A value the device already holds isn't written again.
 
 Write sparingly. The devices keep their settings in memory that wears with every write, so don't let an automation change a setting every few minutes.
 

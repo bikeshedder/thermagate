@@ -1,11 +1,11 @@
-import { Alert, Block, Calendar, Grid, Stack, Text, UnsavedChangesBar, useLocale } from "@kiesel-ui/kiesel";
+import { Alert, Block, Calendar, Stack, Text, UnsavedChangesBar, useLocale } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { For, Show, createSignal } from "solid-js";
 import type { CatalogPage } from "../contexts/catalog";
 import { useParamState } from "../contexts/params";
 import { useSocket } from "../contexts/socket";
 import { t } from "../i18n";
-import { ParamCard } from "./ParamCard";
+import { ParamTable } from "./ParamTable";
 import { useLeaveGuard } from "./leaveGuard";
 import { spanOf, spanParams, spanProgramOf, spanState, spanWrites } from "./dateSpan";
 import { useWrite } from "./write";
@@ -103,9 +103,7 @@ export function DateSpanView(props: { page: CatalogPage }): JSX.Element {
       </Block>
       <Show when={others().length}>
         <Block title={t("time-program.setpoints")} level={2}>
-          <Grid min="300px" gap={4}>
-            <For each={others()} keyed={(e) => `${e.device}.${e.param}`}>{(entry) => <ParamCard device={entry().device} name={entry().param} />}</For>
-          </Grid>
+          <ParamTable entries={others()} label={t("time-program.setpoints")} />
         </Block>
       </Show>
       <UnsavedChangesBar show={pending()} onSave={save} onReset={discard} saving={saving()} attention={attention()} />

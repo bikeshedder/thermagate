@@ -1,6 +1,4 @@
 {
-  "change": "Ändern",
-  "description": "Wird an {$device} geschrieben und danach zurückgelesen.",
   "save": "Speichern",
   "value": "Wert",
   "inUse": "In Verwendung",

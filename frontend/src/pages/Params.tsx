@@ -1,6 +1,8 @@
 import { Code, type Column, EmptyState, FilterBar, type FilterValues, Highlight, ObjectHeader, PageContent, Table, Text } from "@kiesel-ui/kiesel";
 import { SearchX as SearchXIcon, TableProperties as TablePropertiesIcon, Unplug as UnplugIcon } from "lucide";
+import { useLocation, useSearchParams } from "@solidjs/router";
 import { Show, createMemo, createSignal } from "solid-js";
+import { ParamDetails } from "../components/ParamDetails";
 import { ParamValue, ValueAge } from "../components/ParamValue";
 import { localized, useCatalog } from "../contexts/catalog";
 import { useParamState } from "../contexts/params";
@@ -17,8 +19,15 @@ interface Row {
 export function Params() {
   const state = useParamState();
   const { params } = useCatalog();
-  const [search, setSearch] = createSignal("");
+  // the search lives in the URL (?q=): a link – the jump palette's – opens the table searched
+  // read from the plain search string: the router's query object makes a memo on first read (RUN_WITH_ANCESTOR_OWNER)
+  const location = useLocation();
+  const [, setSearchParams] = useSearchParams<{ q?: string }>();
+  const search = () => new URLSearchParams(location.search).get("q") ?? "";
+  const setSearch = (q: string) => setSearchParams({ q: q || undefined }, { replace: true });
   const [filters, setFilters] = createSignal<FilterValues>({});
+  // the param whose details are open
+  const [open, setOpen] = createSignal<Row>();
   const query = createMemo(() => search().trim().toLowerCase());
 
   const devices = createMemo(() => Object.keys(state.devices).sort());
@@ -105,11 +114,14 @@ export function Params() {
               rowKey={(r) => `${r.device}.${r.name}`}
               rowGroup={(r) => r.device}
               groupHeader={(device) => deviceName(device)}
+              rowLabel={(r) => label(r.name) || r.name}
+              onRowClick={setOpen}
               density="compact"
             />
           </Show>
         </Show>
       </PageContent>
+      <ParamDetails entry={open() && { device: open()!.device, param: open()!.name }} onClose={() => setOpen(undefined)} />
     </>
   );
 }

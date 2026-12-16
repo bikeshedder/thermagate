@@ -1,4 +1,4 @@
-import { Alert, Block, Button, Grid, Stack, UnsavedChangesBar, WeekSchedule, validateWeekSchedule, type WeekScheduleValue } from "@kiesel-ui/kiesel";
+import { Alert, Block, Button, Stack, UnsavedChangesBar, WeekSchedule, validateWeekSchedule, type WeekScheduleValue } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { RotateCcw as RotateCcwIcon } from "lucide";
 import { For, Show, createMemo, createSignal } from "solid-js";
@@ -6,7 +6,7 @@ import { type CatalogPage, localized, useCatalog } from "../contexts/catalog";
 import { useParamState } from "../contexts/params";
 import { useSocket } from "../contexts/socket";
 import { language, t } from "../i18n";
-import { ParamCard } from "./ParamCard";
+import { ParamTable } from "./ParamTable";
 import { useLeaveGuard } from "./leaveGuard";
 import { useNumberText } from "./ParamValue";
 import { changedCycles, cycleParams, factoryWeek, programOf, programState, weekOf } from "./timeProgram";
@@ -141,9 +141,7 @@ export function TimeProgramView(props: { page: CatalogPage }): JSX.Element {
       />
       <Show when={setpoints().length}>
         <Block title={t("time-program.setpoints")} level={2}>
-          <Grid min="300px" gap={4}>
-            <For each={setpoints()} keyed={(e) => `${e.device}.${e.param}`}>{(entry) => <ParamCard device={entry().device} name={entry().param} />}</For>
-          </Grid>
+          <ParamTable entries={setpoints()} label={t("time-program.setpoints")} />
         </Block>
       </Show>
       <UnsavedChangesBar

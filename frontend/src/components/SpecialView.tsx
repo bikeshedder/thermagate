@@ -1,12 +1,12 @@
 import { Alert, Block, Button, Card, Cluster, Grid, NumberField, Stack, Text, useLocale } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { PartyPopper as PartyPopperIcon, Plane as PlaneIcon, Play as PlayIcon, Square as SquareIcon } from "lucide";
-import { For, Show, createSignal } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import type { CatalogPage } from "../contexts/catalog";
 import { useCatalog } from "../contexts/catalog";
 import { useParamState } from "../contexts/params";
 import { t } from "../i18n";
-import { ParamCard } from "./ParamCard";
+import { ParamTable } from "./ParamTable";
 import { useNumberText } from "./ParamValue";
 import { useWrite } from "./write";
 
@@ -112,9 +112,7 @@ export function SpecialView(props: { page: CatalogPage }): JSX.Element {
       </Grid>
       <Show when={others().length}>
         <Block title={t("time-program.setpoints")} level={2}>
-          <Grid min="300px" gap={4}>
-            <For each={others()} keyed={(e) => `${e.device}.${e.param}`}>{(p) => <ParamCard device={p().device} name={p().param} />}</For>
-          </Grid>
+          <ParamTable entries={others()} label={t("time-program.setpoints")} />
         </Block>
       </Show>
     </Stack>

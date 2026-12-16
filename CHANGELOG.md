@@ -54,6 +54,16 @@ history: see "Upgrading from thermagate 0.2" in the README.
 
 ### Added
 
+- Jump to a page or a parameter from the search in the top bar (Ctrl+K / ⌘K):
+  a parameter opens the page that lists it, scrolled to its highlighted row;
+  one on no page opens the parameters table searched for it.
+- The pages list their parameters as a table of labels and values. A click
+  on one opens it in a dialog: beside each other its value – for a writable
+  one the field to change it (a number with a known range on a gauge with
+  −/+ steps, its ends and the factory setting marked), saved from there –
+  and its name, device, CAN ID, range, steps and factory setting, then its
+  history – the settings changes of a writable parameter, the last 24 hours
+  of a recorded one. The parameters table opens the same details.
 - A history in SQLite (`[history]`): every settings change with its old and
   new value and who made it (web, Home Assistant, the RoCon, or detected),
   and statistics of the recorded params: min/avg/max per minute (14 days),
@@ -66,9 +76,9 @@ history: see "Upgrading from thermagate 0.2" in the README.
   (compressor starts and run time, defrosts, hot water cycles, energy, COP)
   and the settings log below `/api/v1/history` and `/api/v1/settings_log`.
 
-- The web interface shows how old each value is ("3 minutes ago"), on the
-  param cards and as a column of the parameters table. The gateway sends
-  values as `{"Value": …, "at": <ms since 1970>}`, also in `/api/v1/params`.
+- The web interface shows when each value was last read ("3 minutes ago"),
+  in a parameter's details and as a column of the parameters table. The
+  gateway sends values as `{"Value": …, "at": <ms since 1970>}`, also in `/api/v1/params`.
 - Writing params from the web interface and from Home Assistant: writable
   params become numbers, selects, switches and texts there. Each write is
   checked against the param's range and steps, then read back
