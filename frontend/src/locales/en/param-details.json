@@ -7,6 +7,8 @@
   "rangeValue": "{$min} to {$max}",
   "step": "Steps",
   "factory": "Factory setting",
+  "raw": "Raw value",
+  "rawNumber": "= {$n}",
   "lastRead": "Last read",
   "history": "History",
   "historyLoading": "Loading the history",

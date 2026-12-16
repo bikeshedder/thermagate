@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ParamValue } from "../schema";
 import { spanOf, spanProgramOf, spanState, spanWrites } from "./dateSpan";
 
-const i8 = (n: number): ParamValue => ({ Value: { I8: n }, at: 0 });
+const i8 = (n: number): ParamValue => ({ Value: { I8: n }, at: 0, raw: [0, n & 0xff] });
 const values = (v: Record<string, number>) => (name: string) => (name in v ? i8(v[name]!) : undefined);
 
 describe("date spans", () => {

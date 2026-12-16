@@ -7,6 +7,8 @@
   "rangeValue": "{$min} bis {$max}",
   "step": "Schritte",
   "factory": "Werkseinstellung",
+  "raw": "Rohwert",
+  "rawNumber": "= {$n}",
   "lastRead": "Zuletzt gelesen",
   "history": "Verlauf",
   "historyLoading": "Verlauf wird geladen",

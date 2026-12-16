@@ -79,8 +79,8 @@ export const Value = z.union([
 export type Value = z.infer<typeof Value>
 
 export const ParamValue = z.union([
-    // at: when the gateway got the value, in ms since 1970
-    z.object({ Value: Value, at: z.number() }),
+    // at: when the gateway got the value, in ms since 1970; raw: its two data bytes as the bus carried them
+    z.object({ Value: Value, at: z.number(), raw: z.array(z.number()) }),
     z.literal("Loading"),
     z.literal("NoAnswer"),
 ])

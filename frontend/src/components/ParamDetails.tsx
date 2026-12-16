@@ -14,6 +14,7 @@ import {
   Text,
   Time,
   TimeChart,
+  useLocale,
 } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
@@ -162,7 +163,20 @@ export function ParamDetails(props: { entry: ParamEntry | undefined; onClose: ()
   );
 }
 
-/** What a param is: name, device, CAN ID, access, when its value was last read, range and steps, factory setting */
+/** The data bytes as the bus carried them ("01 04") and as one unsigned number (260) */
+function RawValue(props: { raw: number[] }) {
+  const locale = useLocale();
+  return (
+    <Cluster gap={2}>
+      <Code plain>{props.raw.map((b) => b.toString(16).padStart(2, "0")).join(" ")}</Code>
+      <Text tone="muted" tabular>
+        {t("param-details.rawNumber", { n: locale.number(props.raw.reduce((n, b) => n * 256 + b, 0), { useGrouping: false }) })}
+      </Text>
+    </Cluster>
+  );
+}
+
+/** What a param is: name, device, CAN ID, access, its raw value, when it was last read, range and steps, factory setting */
 function Facts(props: { device: string; param: CatalogParam; value: ParamValueType | undefined }) {
   const numberText = useNumberText();
   const limits = () => limitsOf(props.param);
@@ -184,7 +198,12 @@ function Facts(props: { device: string; param: CatalogParam; value: ParamValueTy
     { label: t("param-details.device"), value: named(deviceName(props.device), device() === undefined ? undefined : hexId(device()!, 3)) },
     { label: t("param-details.param"), value: named(<Code plain>{props.param.name}</Code>, hexId(props.param.id, 4)) },
     { label: t("param-details.access"), value: access() },
-    ...(typeof props.value === "object" ? [{ label: t("param-details.lastRead"), value: <ValueAge value={props.value} /> }] : []),
+    ...(typeof props.value === "object"
+      ? [
+          { label: t("param-details.raw"), value: <RawValue raw={props.value.raw} /> },
+          { label: t("param-details.lastRead"), value: <ValueAge value={props.value} /> },
+        ]
+      : []),
     ...(range() ? [{ label: t("param-details.range"), value: range() }] : []),
     ...(limits().step ? [{ label: t("param-details.step"), value: numberText(limits().step, props.param) }] : []),
     ...(limits().factory ? [{ label: t("param-details.factory"), value: <ValueView value={limits().factory} param={props.param} /> }] : []),

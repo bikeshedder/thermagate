@@ -6,11 +6,12 @@ import { changedCycles, cycleParams, cycleText, factoryWeek, programOf, programS
 const range = (start: [number, number], end: [number, number]): ParamValue => ({
   Value: { TimeRange: { start: { hour: start[0], minute: start[1] }, end: { hour: end[0], minute: end[1] } } },
   at: 0,
+  raw: [0, 0],
 });
 
 /** HC auto 2 as the real device has it: 06–08 and 16–22 on working days, 07–23 at the weekend */
 const values: Record<string, ParamValue> = {};
-for (const name of cycleParams("hc_auto_2")) values[name] = { Value: null, at: 0 };
+for (const name of cycleParams("hc_auto_2")) values[name] = { Value: null, at: 0, raw: [0x80, 0x00] };
 for (const day of ["mon", "tue", "wed", "thu", "fri"]) {
   values[`hc_auto_2_${day}_1`] = range([6, 0], [8, 0]);
   values[`hc_auto_2_${day}_2`] = range([16, 0], [22, 0]);

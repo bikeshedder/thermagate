@@ -39,8 +39,12 @@ export function ParamStateProvider(props: { children: JSX.Element }) {
       const values = (draft.devices[device.name!] ??= {});
       const old = values[name];
       // a value read again: merged, so a new `at` with the same value notifies only the age's readers
-      if (typeof old === "object" && typeof value === "object") reconcile(value, "id")(old);
-      else values[name] = value;
+      if (typeof old === "object" && typeof value === "object") {
+        // the two raw bytes changed in place: a fresh array would notify every reader each time
+        const raw = old.raw;
+        reconcile({ ...value, raw }, "id")(old);
+        value.raw.forEach((byte, i) => raw[i] !== byte && (raw[i] = byte));
+      } else values[name] = value;
     });
   };
   socket.on("params", onParams);

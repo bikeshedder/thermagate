@@ -36,23 +36,24 @@ pub enum Param {
     Loading,
     /// Asked for, but the device didn't answer
     NoAnswer,
-    /// The value and when it came in
-    Value(Option<Value>, SystemTime),
+    /// The value, when it came in and its two data bytes as the bus carried them
+    Value(Option<Value>, SystemTime, [u8; 2]),
 }
 
-/// `"Loading"`, `"NoAnswer"` or `{"Value": …, "at": <ms since 1970>}`
+/// `"Loading"`, `"NoAnswer"` or `{"Value": …, "at": <ms since 1970>, "raw": [hi, lo]}`
 impl Serialize for Param {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Param::Loading => serializer.serialize_str("Loading"),
             Param::NoAnswer => serializer.serialize_str("NoAnswer"),
-            Param::Value(value, at) => {
+            Param::Value(value, at, raw) => {
                 let at = at
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as u64);
-                let mut map = serializer.serialize_map(Some(2))?;
+                let mut map = serializer.serialize_map(Some(3))?;
                 map.serialize_entry("Value", value)?;
                 map.serialize_entry("at", &at)?;
+                map.serialize_entry("raw", raw)?;
                 map.end()
             }
         }
@@ -231,7 +232,7 @@ impl Params {
             .get(&device.key())?
             .get(&param.name)?
         {
-            Param::Value(value, _) => value.clone(),
+            Param::Value(value, ..) => value.clone(),
             _ => None,
         }
     }
@@ -618,7 +619,7 @@ async fn write_params(
                     .get(&write.device.key())
                     .and_then(|values| values.get(&param.name))
                 {
-                    Some(Param::Value(value, _)) => value.clone(),
+                    Some(Param::Value(value, ..)) => value.clone(),
                     _ => None,
                 };
                 publisher.publish(write.device, param, current.as_ref());
@@ -719,7 +720,7 @@ async fn recv_params(
                 params
                     .recorder
                     .record(message.sender, param.id, message.data);
-                let received = Param::Value(value.clone(), SystemTime::now());
+                let received = Param::Value(value.clone(), SystemTime::now(), message.data);
                 params
                     .values
                     .lock()
@@ -764,8 +765,8 @@ mod tests {
         assert_eq!(json(Param::NoAnswer), r#""NoAnswer""#);
         let at = UNIX_EPOCH + Duration::from_millis(1_766_000_000_123);
         assert_eq!(
-            json(Param::Value(None, at)),
-            r#"{"Value":null,"at":1766000000123}"#
+            json(Param::Value(None, at, [0x01, 0x04])),
+            r#"{"Value":null,"at":1766000000123,"raw":[1,4]}"#
         );
     }
 
@@ -842,7 +843,7 @@ mod tests {
             .or_default()
             .insert(
                 feed.name,
-                Param::Value(feed.decode([0x01, 0x04]), SystemTime::now()),
+                Param::Value(feed.decode([0x01, 0x04]), SystemTime::now(), [0x01, 0x04]),
             );
         params
             .reads
@@ -928,8 +929,8 @@ mod tests {
             .await
             .get_mut("hg1")
             .unwrap()
-            .insert(param.name, Param::Value(None, SystemTime::now()));
+            .insert(param.name, Param::Value(None, SystemTime::now(), [0x80, 0x00]));
         params.no_answer(Device::HG1, param.into()).await;
-        assert!(matches!(state(&params).await, Param::Value(None, _)));
+        assert!(matches!(state(&params).await, Param::Value(None, ..)));
     }
 }

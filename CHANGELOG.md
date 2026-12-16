@@ -78,7 +78,9 @@ history: see "Upgrading from thermagate 0.2" in the README.
 
 - The web interface shows when each value was last read ("3 minutes ago"),
   in a parameter's details and as a column of the parameters table. The
-  gateway sends values as `{"Value": …, "at": <ms since 1970>}`, also in `/api/v1/params`.
+  details also show the raw data bytes as the bus carried them. The gateway
+  sends values as `{"Value": …, "at": <ms since 1970>, "raw": [hi, lo]}`,
+  also in `/api/v1/params`.
 - Writing params from the web interface and from Home Assistant: writable
   params become numbers, selects, switches and texts there. Each write is
   checked against the param's range and steps, then read back
