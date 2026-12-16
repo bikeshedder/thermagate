@@ -35,6 +35,8 @@ history: see "Upgrading from thermagate 0.2" in the README.
 - Values show the catalog's units and enum labels in the interface language.
 - Web UI: each mixer gets a section of its own in the sidebar instead of
   sitting below "Terminal".
+- Web UI: a page reads its params when it opens, unless their value is
+  younger than `[query] max_age` (default 60 s).
 - CAN monitor: filters by sender, receiver, type and parameter apply to the
   recorded messages, and it keeps the last 2000.
 

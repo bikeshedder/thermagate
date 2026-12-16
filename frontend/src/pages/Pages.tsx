@@ -1,11 +1,12 @@
 import { Alert, Block, Card, Cluster, Code, EmptyState, Grid, NavButton, ObjectHeader, PageContent, Tag, Text, Trans } from "@kiesel-ui/kiesel";
 import { useNavigate, useParams } from "@solidjs/router";
 import { FileQuestion as FileQuestionIcon, House as HouseIcon, Pencil as PencilIcon } from "lucide";
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo } from "solid-js";
 import { CopView } from "../components/CopView";
 import { ParamValue } from "../components/ParamValue";
 import { localized, useCatalog } from "../contexts/catalog";
 import { useParamState } from "../contexts/params";
+import { useSocket } from "../contexts/socket";
 import { language, t } from "../i18n";
 import { deviceName, normalizePath, pageIcon, pageName, parentPath, sectionRoot } from "../names";
 
@@ -17,6 +18,14 @@ export function Pages() {
   const path = createMemo(() => normalizePath(params.pagePath));
   const page = createMemo(() => catalog().pages.find((p) => p.path === path()));
   const subPages = createMemo(() => catalog().pages.filter((p) => p.path !== "" && p.path !== path() && parentPath(p.path) === path()));
+  const { socket, connected } = useSocket();
+  // the gateway reads the page's params whose value isn't recent – on opening the page and after a reconnect
+  createEffect(
+    () => (connected() ? page()?.params : undefined),
+    (pageParams) => {
+      if (pageParams?.length) socket.emit("read", { params: pageParams });
+    },
+  );
   const follow = (e: MouseEvent, href: string) => {
     e.preventDefault();
     navigate(href);

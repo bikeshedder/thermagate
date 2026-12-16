@@ -38,6 +38,9 @@ client_id = "thermagate"
 interval = 30
 # How long to wait for an answer, in seconds.
 timeout = 0.1
+# A page of the web UI reads its params again when their value is older than
+# this, in seconds.
+max_age = 60
 
 # The params that are published to MQTT and announced to Home Assistant.
 #

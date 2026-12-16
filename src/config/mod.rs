@@ -199,10 +199,18 @@ pub struct QueryConfig {
     #[serde(default = "default_timeout")]
     #[serde_as(as = "DurationSecondsWithFrac")]
     pub timeout: Duration,
+    /// A page of the web UI reads its params again when their value is older.
+    #[serde(default = "default_max_age")]
+    #[serde_as(as = "DurationSecondsWithFrac")]
+    pub max_age: Duration,
 }
 
 fn default_timeout() -> Duration {
     Duration::from_millis(100)
+}
+
+fn default_max_age() -> Duration {
+    Duration::from_secs(60)
 }
 
 /// A param to publish and query.

@@ -9,9 +9,12 @@ use axum::{
 };
 use internment::Intern;
 use rust_embed::Embed;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use socketcan::EmbeddedFrame;
-use socketioxide::{SocketIo, extract::SocketRef};
+use socketioxide::{
+    SocketIo,
+    extract::{Data, SocketRef},
+};
 use tokio::sync::{broadcast, watch};
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 use tower_http::cors::CorsLayer;
@@ -53,12 +56,25 @@ pub async fn run_server(
     let (io_svc, io) = SocketIo::new_svc();
     io.ns("/", {
         let params_data = params_data.clone();
+        let catalog = catalog.clone();
         |socket: SocketRef| async move {
             info!("Socket.IO connected: {:?} {:?}", socket.ns(), socket.id);
-            let params = params_data.values.lock().await;
-            if let Err(e) = socket.emit("params", &*params) {
-                warn!("socket.emit failed for params: {}", e);
+            {
+                let params = params_data.values.lock().await;
+                if let Err(e) = socket.emit("params", &*params) {
+                    warn!("socket.emit failed for params: {}", e);
+                }
             }
+            socket.on(
+                "read",
+                move |Data::<ReadRequest>(request)| async move {
+                    let requested = request.params.iter().filter_map(|p| {
+                        let device = p.device.parse::<can::device::Device>().ok()?;
+                        Some((device, catalog.param_by_name(&p.param)?))
+                    });
+                    params_data.read(requested).await;
+                },
+            );
         }
     });
 
@@ -83,6 +99,18 @@ pub async fn run_server(
     tracing::debug!("listening on http://{}", config.listen);
     let listener = tokio::net::TcpListener::bind(config.listen).await.unwrap();
     axum::serve(listener, app).await.unwrap();
+}
+
+/// Params to read on demand: those of the page the web UI shows
+#[derive(Debug, Deserialize)]
+struct ReadRequest {
+    params: Vec<ReadParam>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReadParam {
+    device: String,
+    param: String,
 }
 
 const ASSET_EXTENSIONS: &[&str] = &["css", "jpg", "js", "png", "webmanifest", "woff2"];

@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap, hash_map::Entry},
+    collections::{BinaryHeap, HashMap, HashSet, hash_map::Entry},
     sync::Arc,
     time::Duration,
 };
@@ -41,13 +41,77 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 
 type Values = HashMap<String, HashMap<Intern<String>, Param>>;
 
+/// A param of a device, to read once
+type Read = (Device, u16);
+
+#[derive(Default)]
+struct Reads {
+    /// When each param's value came last
+    last: HashMap<Read, Instant>,
+    /// Reads asked for and not done yet
+    pending: HashSet<Read>,
+}
+
 #[derive(Clone)]
 pub struct Params {
     pub values: Arc<Mutex<Values>>,
     pub tx: broadcast::Sender<Arc<ParamUpdate>>,
+    reads: Arc<Mutex<Reads>>,
+    reads_tx: mpsc::UnboundedSender<Read>,
+    /// Values younger than this aren't read again on demand
+    max_age: Duration,
 }
 
 impl Params {
+    /// Reads params on demand (a page of the web UI): those whose value is
+    /// older than `max_age` and not being read already. Params without a
+    /// value show as loading meanwhile.
+    pub async fn read<'a>(&self, requested: impl IntoIterator<Item = (Device, &'a CatalogParam)>) {
+        let now = Instant::now();
+        let mut reading = Vec::new();
+        {
+            let mut reads = self.reads.lock().await;
+            for (device, param) in requested {
+                let read = (device, param.id);
+                let fresh = reads
+                    .last
+                    .get(&read)
+                    .is_some_and(|at| now.duration_since(*at) < self.max_age);
+                if !param.read || fresh || !reads.pending.insert(read) {
+                    continue;
+                }
+                if self.reads_tx.send(read).is_err() {
+                    reads.pending.remove(&read);
+                    continue;
+                }
+                reading.push((device, param));
+            }
+        }
+        let mut updates = Vec::new();
+        {
+            let mut values = self.values.lock().await;
+            for (device, param) in reading {
+                match values.entry(device.key()).or_default().entry(param.name) {
+                    Entry::Vacant(e) => {
+                        e.insert(Param::Loading);
+                    }
+                    Entry::Occupied(mut e) if matches!(e.get(), Param::NoAnswer) => {
+                        e.insert(Param::Loading);
+                    }
+                    Entry::Occupied(_) => continue,
+                }
+                updates.push(ParamUpdate {
+                    device: device.into(),
+                    param: param.into(),
+                    value: Param::Loading,
+                });
+            }
+        }
+        for update in updates {
+            let _ = self.tx.send(Arc::new(update));
+        }
+    }
+
     /// A param still waiting for its value gets no answer.
     async fn no_answer(&self, device: Device, param: ParamInfo) {
         {
@@ -78,9 +142,13 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     let catalog = Arc::new(catalog);
     let can = Arc::new(CanDriver::new(&config.can.interface));
     let (params_tx, _) = broadcast::channel(100); // FIXME size?
+    let (reads_tx, reads_rx) = mpsc::unbounded_channel();
     let params: Params = Params {
         values: Arc::new(Mutex::new(HashMap::new())),
         tx: params_tx,
+        reads: Arc::default(),
+        reads_tx,
+        max_age: config.query.max_age,
     };
     info!(
         "Publishing {} params to the MQTT broker at {}:{}",
@@ -96,6 +164,13 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         can.rx(),
         publisher.clone(),
         catalog.clone(),
+    ));
+    tokio::spawn(read_params(
+        params.clone(),
+        reads_rx,
+        config.query.timeout,
+        catalog.clone(),
+        can.clone(),
     ));
     tokio::spawn(query_params(
         params.clone(),
@@ -249,6 +324,33 @@ async fn query_params(
     }
 }
 
+/// Reads the params asked for on demand, one after the other.
+async fn read_params(
+    params: Params,
+    mut reads: mpsc::UnboundedReceiver<Read>,
+    timeout: Duration,
+    catalog: Arc<Catalog>,
+    can: Arc<CanDriver>,
+) {
+    while let Some((device, id)) = reads.recv().await {
+        let param: &CatalogParam = catalog
+            .param_by_id(id)
+            .expect("reads come from the catalog");
+        debug!("Reading {}/{}", device.name(), param.name);
+        let result = can.get(device, param, timeout).await;
+        params.reads.lock().await.pending.remove(&(device, id));
+        match result {
+            Err(GetError::Shutdown) => return,
+            Err(GetError::QueueFull) => warn!("Send queue is full"),
+            Err(GetError::Timeout) => {
+                debug!("Timeout while reading parameter {device}.{param}");
+                params.no_answer(device, param.into()).await;
+            }
+            Ok(_) => {}
+        }
+    }
+}
+
 async fn recv_params(
     params: Params,
     mut rx: broadcast::Receiver<ReceivedMessage>,
@@ -296,6 +398,12 @@ async fn recv_params(
                     .entry(message.sender.key())
                     .or_default()
                     .insert(param.name, Param::Value(value.clone()));
+                params
+                    .reads
+                    .lock()
+                    .await
+                    .last
+                    .insert((message.sender, param.id), Instant::now());
                 publisher.publish(message.sender, param, value.as_ref());
                 let _ = params.tx.send(Arc::new(ParamUpdate {
                     device: message.sender.into(),
@@ -309,3 +417,79 @@ async fn recv_params(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(max_age: Duration) -> (Params, mpsc::UnboundedReceiver<Read>) {
+        let (tx, _) = broadcast::channel(10);
+        let (reads_tx, reads_rx) = mpsc::unbounded_channel();
+        let params = Params {
+            values: Arc::default(),
+            tx,
+            reads: Arc::default(),
+            reads_tx,
+            max_age,
+        };
+        (params, reads_rx)
+    }
+
+    #[tokio::test]
+    async fn read_on_demand() {
+        let catalog = Catalog::load().unwrap();
+        let param = catalog.param_by_name("outside_temp").unwrap();
+        let (params, mut reads) = params(Duration::from_secs(60));
+        let mut updates = params.tx.subscribe();
+
+        params.read([(Device::HG1, param)]).await;
+        assert_eq!(reads.try_recv().unwrap(), (Device::HG1, param.id));
+        assert!(matches!(updates.try_recv().unwrap().value, Param::Loading));
+
+        // already being read
+        params.read([(Device::HG1, param)]).await;
+        assert!(reads.try_recv().is_err());
+
+        // read recently
+        {
+            let mut r = params.reads.lock().await;
+            r.pending.clear();
+            r.last.insert((Device::HG1, param.id), Instant::now());
+        }
+        params.read([(Device::HG1, param)]).await;
+        assert!(reads.try_recv().is_err());
+
+        // too old
+        let (params, mut reads) = self::params(Duration::ZERO);
+        params
+            .reads
+            .lock()
+            .await
+            .last
+            .insert((Device::HG1, param.id), Instant::now());
+        params.read([(Device::HG1, param)]).await;
+        assert!(reads.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn no_answer_only_while_loading() {
+        let catalog = Catalog::load().unwrap();
+        let param = catalog.param_by_name("outside_temp").unwrap();
+        let (params, _reads) = params(Duration::from_secs(60));
+        params.read([(Device::HG1, param)]).await;
+        params.no_answer(Device::HG1, param.into()).await;
+        let state = |params: &Params| {
+            let params = params.clone();
+            async move { params.values.lock().await["hg1"][&param.name].clone() }
+        };
+        assert!(matches!(state(&params).await, Param::NoAnswer));
+        params
+            .values
+            .lock()
+            .await
+            .get_mut("hg1")
+            .unwrap()
+            .insert(param.name, Param::Value(None));
+        params.no_answer(Device::HG1, param.into()).await;
+        assert!(matches!(state(&params).await, Param::Value(None)));
+    }
+}
