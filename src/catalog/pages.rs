@@ -39,8 +39,26 @@ impl<'de> Deserialize<'de> for PageParam {
     }
 }
 
-pub fn read_pages(reader: impl io::Read) -> Result<Vec<Page>, CatalogError> {
-    let pages: Vec<Page> =
-        serde_json::from_reader(reader).map_err(CatalogError::InvalidPagesJson)?;
-    Ok(pages)
+/// The device menus: the heat pump's, and one set every external mixer gets
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pages {
+    pub heat_pump: Vec<Page>,
+    /// Params name the template devices `hc` and `hcm`, which stand for the
+    /// mixer's HCn/HCMn (n ≥ 2)
+    pub mixer: Vec<Page>,
+}
+
+/// The device whose params a mixer template device has: `hc` → HC2,
+/// `hcm` → HCM2 (see `selection::mixer_template`)
+pub fn template_device(key: &str) -> Option<&'static str> {
+    match key {
+        "hc" => Some("hc2"),
+        "hcm" => Some("hcm2"),
+        _ => None,
+    }
+}
+
+pub fn read_pages(reader: impl io::Read) -> Result<Pages, CatalogError> {
+    serde_json::from_reader(reader).map_err(CatalogError::InvalidPagesJson)
 }

@@ -12,6 +12,9 @@ history: see "Upgrading from thermagate 0.2" in the README.
 
 ### Changed
 
+- The device menus are per device: the heat pump's at `/heat-pump`, each
+  external mixer's at `/mixer-1`, `/mixer-2` … for every mixer the bus scan
+  finds, numbered as in the RoCon menu (HC2/HCM2 is Mixer 1).
 - Time programs are edited as a week: the three switching cycles of each
   day as fixed periods, dragged or typed, for single days or Mon–Fri,
   Sat–Sun and the whole week, with the setpoints they heat to beside them.

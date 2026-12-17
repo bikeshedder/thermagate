@@ -12,7 +12,7 @@ export function NotFound() {
         title={t("app.notFound.title")}
         description={t("app.notFound.description", { path: location.pathname })}
         action={
-          <Button.Link href="/pages" icon={HouseIcon}>
+          <Button.Link href="/heat-pump" icon={HouseIcon}>
             {t("app.notFound.home")}
           </Button.Link>
         }

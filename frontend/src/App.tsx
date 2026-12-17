@@ -31,13 +31,10 @@ import { CatalogProvider, useCatalog } from "./contexts/catalog";
 import { ParamStateProvider } from "./contexts/params";
 import { SocketProvider, useSocket } from "./contexts/socket";
 import { i18n, language, setLanguage, t } from "./i18n";
-import { isWithin, mixerNumber, normalizePath, pageIcon, pageName, parentPath, sectionRoot } from "./names";
-
-/** The page below /pages/ the location shows ("" the device menus' overview) – undefined elsewhere */
-function currentPage(pathname: string): string | undefined {
-  if (pathname !== "/pages" && !pathname.startsWith("/pages/")) return undefined;
-  return normalizePath(pathname.slice("/pages".length));
-}
+import { MixersProvider, useSectionPages, useSections } from "./contexts/mixers";
+import { pageIcon, pageName } from "./names";
+import { sectionName } from "./sectionName";
+import { type Section, isWithin, pageHref, parentPath, parseLocation, sameSection } from "./sections";
 
 /** The root layout: the providers and the application's frame around the routes */
 export function App(props: { children: JSX.Element }) {
@@ -45,7 +42,9 @@ export function App(props: { children: JSX.Element }) {
     <SocketProvider>
       <CatalogProvider>
         <ParamStateProvider>
-          <Shell>{props.children}</Shell>
+          <MixersProvider>
+            <Shell>{props.children}</Shell>
+          </MixersProvider>
         </ParamStateProvider>
       </CatalogProvider>
     </SocketProvider>
@@ -78,24 +77,24 @@ function Shell(props: { children: JSX.Element }) {
     if (pathname === "/can-monitor") return [{ label: t("app.nav.canMonitor"), icon: ActivityIcon }];
     if (pathname === "/params") return [{ label: t("app.nav.params"), icon: TablePropertiesIcon }];
     if (pathname === "/bus-scan") return [{ label: t("app.nav.busScan"), icon: RadarIcon }];
-    const page = currentPage(pathname);
-    if (page === undefined) return [];
-    const segments = page ? page.split("/") : [];
-    const crumbs = segments.map((_, i) => {
+    const at = parseLocation(pathname);
+    if (!at) return [];
+    // the section, then the path's pages: Heat pump › Settings › System, Mixer 1 › Heating
+    const segments = at.path ? at.path.split("/") : [];
+    const pages = segments.map((_, i) => {
       const path = segments.slice(0, i + 1).join("/");
-      return { label: pageName(path), href: i < segments.length - 1 ? `/pages/${path}` : undefined };
+      return { label: pageName(path), href: i < segments.length - 1 ? pageHref(at.section, path) : undefined };
     });
-    // a mixer's pages start with the mixer; the heat pump's with the heat pump and its overview
-    if (sectionRoot(page) !== "") return crumbs;
-    if (!page) return [{ label: t("app.nav.heatPump"), icon: HouseIcon }, { label: t("app.nav.pages") }];
-    return [{ label: t("app.nav.heatPump"), icon: HouseIcon, href: "/pages" }, ...crumbs];
+    const section = { label: sectionName(at.section), icon: HouseIcon, href: pageHref(at.section, "") };
+    if (!at.path) return [{ ...section, href: undefined }, { label: t("app.nav.overview") }];
+    return [section, ...pages];
   });
 
   return (
     <AppShell
       fill={location.pathname === "/can-monitor"}
-      sidebar={<Nav collapsed={collapsed()} current={currentPage(location.pathname)} pathname={location.pathname} />}
-      mobileNav={<Nav embedded current={currentPage(location.pathname)} pathname={location.pathname} onNavigate={() => setMobileNav(false)} />}
+      sidebar={<Nav collapsed={collapsed()} pathname={location.pathname} />}
+      mobileNav={<Nav embedded pathname={location.pathname} onNavigate={() => setMobileNav(false)} />}
       mobileNavOpen={mobileNav()}
       onMobileNavClose={() => setMobileNav(false)}
       topbar={
@@ -131,12 +130,12 @@ function Shell(props: { children: JSX.Element }) {
 }
 
 /**
- * The navigation: the heat pump's pages as the catalog has them – the areas,
- * the pages of the open one – then the tools.
+ * The navigation: the dashboard, the device menus – the heat pump's, then
+ * each mixer's: the areas, the pages of the open one – then the tools.
  */
-function Nav(props: { current: string | undefined; pathname: string; collapsed?: boolean; embedded?: boolean; onNavigate?: () => void }) {
-  const { catalog } = useCatalog();
-  const mixers = createMemo(() => catalog().pages.filter((page) => mixerNumber(page.path) !== undefined));
+function Nav(props: { pathname: string; collapsed?: boolean; embedded?: boolean; onNavigate?: () => void }) {
+  const sections = useSections();
+  const at = () => parseLocation(props.pathname);
   const navigated = () => props.onNavigate?.();
   return (
     <Sidebar
@@ -148,26 +147,23 @@ function Nav(props: { current: string | undefined; pathname: string; collapsed?:
       <SidebarSection>
         <SidebarItem label={t("dashboard.title")} icon={GaugeIcon} href="/" active={props.pathname === "/"} onClick={navigated} />
       </SidebarSection>
-      <SidebarSection title={t("app.nav.heatPump")}>
-        <SidebarItem label={t("app.nav.pages")} icon={HouseIcon} href="/pages" active={props.current === ""} onClick={navigated} />
-        <Loading fallback={<Skeleton lines={6} />}>
-          <SectionPages root="" current={props.current} onNavigate={navigated} />
-        </Loading>
-      </SidebarSection>
-      <Loading>
-        <For each={mixers()} keyed={(m) => m.path}>
-          {(mixer) => (
-            <SidebarSection title={t("app.nav.mixer", { n: mixerNumber(mixer().path) ?? 0 })}>
-              <SidebarItem
-                label={t("app.nav.overview")}
-                icon={HouseIcon}
-                href={`/pages/${mixer().path}`}
-                active={props.current === mixer().path}
-                onClick={navigated}
-              />
-              <SectionPages root={mixer().path} current={props.current} onNavigate={navigated} />
-            </SidebarSection>
-          )}
+      <Loading fallback={<Skeleton lines={6} />}>
+        <For each={sections()} keyed={(s) => pageHref(s, "")}>
+          {(section) => {
+            const current = () => (sameSection(at()?.section, section()) ? at()?.path : undefined);
+            return (
+              <SidebarSection title={sectionName(section())}>
+                <SidebarItem
+                  label={t("app.nav.overview")}
+                  icon={HouseIcon}
+                  href={pageHref(section(), "")}
+                  active={current() === ""}
+                  onClick={navigated}
+                />
+                <SectionPages section={section()} current={current()} onNavigate={navigated} />
+              </SidebarSection>
+            );
+          }}
         </For>
       </Loading>
       <SidebarSection title={t("app.nav.tools")}>
@@ -186,17 +182,16 @@ function Nav(props: { current: string | undefined; pathname: string; collapsed?:
 }
 
 /** A section's pages: its areas, with the pages of the open one */
-function SectionPages(props: { root: string; current: string | undefined; onNavigate: () => void }) {
-  const { catalog } = useCatalog();
-  const children = (path: string) =>
-    catalog().pages.filter((page) => page.path !== "" && page.path !== path && parentPath(page.path) === path && sectionRoot(page.path) === props.root);
+function SectionPages(props: { section: Section; current: string | undefined; onNavigate: () => void }) {
+  const sectionPages = useSectionPages();
+  const children = (path: string) => sectionPages(props.section).filter((page) => page.path !== "" && page.path !== path && parentPath(page.path) === path);
   return (
-    <For each={children(props.root)} keyed={(a) => a.path}>
+    <For each={children("")} keyed={(a) => a.path}>
       {(area) => (
         <SidebarItem
           label={pageName(area().path)}
           icon={pageIcon(area().path)}
-          href={`/pages/${area().path}`}
+          href={pageHref(props.section, area().path)}
           active={props.current === area().path}
           ancestor={props.current !== area().path && isWithin(props.current, area().path)}
           expanded={isWithin(props.current, area().path)}
@@ -208,7 +203,7 @@ function SectionPages(props: { root: string; current: string | undefined; onNavi
                 nested
                 label={pageName(page().path)}
                 icon={pageIcon(page().path)}
-                href={`/pages/${page().path}`}
+                href={pageHref(props.section, page().path)}
                 active={props.current === page().path}
                 ancestor={props.current !== page().path && isWithin(props.current, page().path)}
                 onClick={props.onNavigate}

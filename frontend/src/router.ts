@@ -9,8 +9,9 @@ import { Params } from "./pages/Params";
 export const Router = createRouter({
   routes: [
     { path: "/", component: Dashboard },
-    // one route for the device menus' overview and every page under it: it stays mounted between them
-    { path: ["/pages", "/pages/*pagePath"], component: Pages },
+    // one route per device for its overview and every page under it: it stays mounted between them
+    { path: ["/heat-pump", "/heat-pump/*pagePath"], component: Pages },
+    { path: ["/:mixer", "/:mixer/*pagePath"], matchFilters: { mixer: /^mixer-\d+$/ }, component: Pages },
     { path: "/can-monitor", component: CanMonitor },
     { path: "/params", component: Params },
     { path: "/bus-scan", component: BusScan },

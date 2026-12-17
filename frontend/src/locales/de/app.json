@@ -3,7 +3,6 @@
   "nav.heatPump": "Wärmepumpe",
   "nav.overview": "Übersicht",
   "nav.mixer": "Mischer {$n}",
-  "nav.pages": "Übersicht",
   "nav.tools": "Werkzeuge",
   "nav.params": "Parameter",
   "nav.canMonitor": "CAN-Monitor",

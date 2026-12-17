@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal } from "solid-js";
 import { useSocket } from "../../contexts/socket";
 import { t } from "../../i18n";
 import { cycleParams, programState, weekOf } from "../timeProgram";
+import { HEAT_PUMP, pageHref } from "../../sections";
 import { useLive, useNow } from "./live";
 
 /** A program to show: its device, its param prefix, the page that edits it */
@@ -27,16 +28,16 @@ export function ScheduleCard(props: { circuits: number[] }): JSX.Element {
       label: t("dashboard.schedule.circuit", { n }),
       device: `hc${n}`,
       program: `hc_auto_${set()}`,
-      page: `/pages/${n === 1 ? "" : `mixer-${n}/`}time-program/heating-circuit-auto-${set()}`,
+      page: pageHref(n === 1 ? HEAT_PUMP : { kind: "mixer", mixer: n - 1 }, `time-program/heating-circuit-auto-${set()}`),
     })),
     {
       key: "dhw",
       label: t("dashboard.schedule.hotWater"),
       device: "hg1",
       program: `dhw_auto_${set()}`,
-      page: `/pages/time-program/hot-water-auto-${set()}`,
+      page: pageHref(HEAT_PUMP, `time-program/hot-water-auto-${set()}`),
     },
-    { key: "circulation", label: t("dashboard.schedule.circulation"), device: "hg1", program: "circulation", page: "/pages/time-program/circulation" },
+    { key: "circulation", label: t("dashboard.schedule.circulation"), device: "hg1", program: "circulation", page: pageHref(HEAT_PUMP, "time-program/circulation") },
   ]);
   const [chosen, setChosen] = createSignal("hc1");
   const current = () => programs().find((p) => p.key === chosen()) ?? programs()[0];

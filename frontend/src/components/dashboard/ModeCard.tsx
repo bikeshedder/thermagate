@@ -86,13 +86,13 @@ export function ModeCard(): JSX.Element {
           >
             {loading() ? t("dashboard.mode.hotWaterRunning") : t("dashboard.mode.hotWater")}
           </Button>
-          <Button.Link href="/pages/time-program/party" icon={PartyPopperIcon}>
+          <Button.Link href="/heat-pump/time-program/party" icon={PartyPopperIcon}>
             {t("dashboard.mode.party")}
           </Button.Link>
-          <Button.Link href="/pages/time-program/absent" icon={LogOutIcon}>
+          <Button.Link href="/heat-pump/time-program/absent" icon={LogOutIcon}>
             {t("dashboard.mode.away")}
           </Button.Link>
-          <Button.Link href="/pages/time-program/holiday" icon={CalendarDaysIcon}>
+          <Button.Link href="/heat-pump/time-program/holiday" icon={CalendarDaysIcon}>
             {t("dashboard.mode.holiday")}
           </Button.Link>
         </Cluster>

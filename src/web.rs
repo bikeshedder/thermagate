@@ -27,7 +27,7 @@ use crate::{
         driver::{CanDriver, ReceivedMessage},
         message::MessageType,
     },
-    catalog::{Catalog, pages::Page, param::Param as CatalogParam},
+    catalog::{Catalog, pages::Pages, param::Param as CatalogParam},
     commands::gateway::{Params, WriteError},
     config::HttpConfig,
     history::{History, HistoryError, Source, derived::DERIVED, unix_now},
@@ -278,7 +278,7 @@ async fn param_sender(mut rx: broadcast::Receiver<Arc<ParamUpdate>>, io: SocketI
 #[derive(Debug, Serialize)]
 struct WebCatalog<'a> {
     params: &'a Vec<CatalogParam>,
-    pages: Vec<Page>,
+    pages: Pages,
     /// The values worked out from several params (device `derived`)
     derived: Vec<DerivedInfo>,
 }

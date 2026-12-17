@@ -10,7 +10,7 @@ import { ModeCard } from "../components/dashboard/ModeCard";
 import { ScheduleCard } from "../components/dashboard/ScheduleCard";
 import { StatusCard } from "../components/dashboard/StatusCard";
 import { TodayCard } from "../components/dashboard/TodayCard";
-import { useParamState } from "../contexts/params";
+import { useMixers } from "../contexts/mixers";
 import { useSocket } from "../contexts/socket";
 import { t } from "../i18n";
 
@@ -25,14 +25,9 @@ const SETTINGS = [
 export function Dashboard() {
   const { socket, connected } = useSocket();
   const device = useDevice();
-  const state = useParamState();
-  // the heating circuits with values: HC1, and the mixers found on the bus
-  const circuits = () =>
-    Object.keys(state.devices)
-      .map((key) => /^hc(\d+)$/.exec(key))
-      .filter((m): m is RegExpExecArray => !!m && state.devices[m[0]]?.feed_temp_hc_target !== undefined)
-      .map((m) => Number(m[1]))
-      .sort((a, b) => a - b);
+  // the heating circuits: HC1, and HC(k+1) of every mixer k the bus scan found
+  const mixers = useMixers();
+  const circuits = () => [1, ...mixers().map((mixer) => mixer + 1)];
   createEffect(
     () => connected(),
     (on) => {

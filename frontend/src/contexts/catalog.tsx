@@ -74,7 +74,8 @@ export type CatalogPage = {
 
 export type Catalog = {
   params: CatalogParam[];
-  pages: CatalogPage[];
+  /** The device menus: the heat pump's, and the template every external mixer gets (devices `hc` and `hcm`) */
+  pages: { heatPump: CatalogPage[]; mixer: CatalogPage[] };
 };
 
 export type CatalogContextValue = {

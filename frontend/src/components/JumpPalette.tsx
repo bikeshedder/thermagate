@@ -9,13 +9,16 @@ import {
 } from "lucide";
 import { createMemo } from "solid-js";
 import { localized, useCatalog } from "../contexts/catalog";
+import { useSectionPages, useSections } from "../contexts/mixers";
 import { language, t } from "../i18n";
 import { deviceName, pageIcon, pageName } from "../names";
+import { sectionName } from "../sectionName";
+import { type Section, pageHref } from "../sections";
 
-/** A page's place: its ancestors' names ("Mixer 2 › Time Program") – "" for a top-level page */
-function trail(path: string): string {
+/** A page's place: its section and ancestors' names ("Mixer 1 › Time Program") */
+function trail(section: Section, path: string): string {
   const segments = path.split("/").slice(0, -1);
-  return segments.map((_, i) => pageName(segments.slice(0, i + 1).join("/"))).join(" › ");
+  return [sectionName(section), ...segments.map((_, i) => pageName(segments.slice(0, i + 1).join("/")))].join(" › ");
 }
 
 /** Where a param's card sits on its page: the id of the card, the hash of the link */
@@ -64,6 +67,8 @@ export function takeJump(jump: unknown): boolean {
  */
 export function JumpPalette(props: { open: boolean; onClose: () => void }) {
   const { catalog, params } = useCatalog();
+  const sections = useSections();
+  const sectionPages = useSectionPages();
   const navigate = useNavigate();
   const go = (href: string) => () => navigate(href, { state: { jump: Date.now() } });
 
@@ -71,19 +76,20 @@ export function JumpPalette(props: { open: boolean; onClose: () => void }) {
     const lang = language();
     const pagesGroup = t("app.jump.pages");
     const paramsGroup = t("app.jump.params");
-    const pages: Command[] = catalog().pages.map((page) => ({
-      id: `page:${page.path}`,
-      label: page.path ? pageName(page.path) : t("app.nav.pages"),
-      description: trail(page.path) || undefined,
+    const all = sections().flatMap((section) => sectionPages(section).map((page) => ({ section, page })));
+    const pages: Command[] = all.map(({ section, page }) => ({
+      id: `page:${pageHref(section, page.path)}`,
+      label: page.path ? pageName(page.path) : t("app.nav.overview"),
+      description: trail(section, page.path),
       icon: page.path ? pageIcon(page.path) : HouseIcon,
       group: pagesGroup,
-      keywords: page.path.split("/"),
-      onSelect: go(`/pages/${page.path}`),
+      keywords: [...page.path.split("/"), sectionName(section)],
+      onSelect: go(pageHref(section, page.path)),
     }));
 
     const listed = new Set<string>();
     const onPages: Command[] = [];
-    for (const page of catalog().pages) {
+    for (const { section, page } of all) {
       for (const { device, param } of page.params ?? []) {
         const key = `${device}.${param}`;
         if (listed.has(key)) continue;
@@ -94,11 +100,11 @@ export function JumpPalette(props: { open: boolean; onClose: () => void }) {
         onPages.push({
           id: `param:${key}`,
           label,
-          description: [param, deviceName(device), page.path ? pageName(page.path) : t("app.nav.pages")].join(" · "),
+          description: [param, deviceName(device), page.path ? pageName(page.path) : sectionName(section)].join(" · "),
           icon: SlidersHorizontalIcon,
           group: paramsGroup,
           keywords: [param, device],
-          onSelect: go(`/pages/${page.path}#${paramAnchor(device, param)}`),
+          onSelect: go(`${pageHref(section, page.path)}#${paramAnchor(device, param)}`),
         });
       }
     }
