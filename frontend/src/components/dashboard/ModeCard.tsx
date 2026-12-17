@@ -1,6 +1,21 @@
-import { Button, Card, Cluster, SegmentedControl, Select, Stack, Text, useDevice } from "@kiesel-ui/kiesel";
+import { Avatar, Button, Card, Cluster, Dialog, RadioGroup, Stack, Text } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
-import { CalendarDays as CalendarDaysIcon, Droplet as DropletIcon, LogOut as LogOutIcon, PartyPopper as PartyPopperIcon, SlidersHorizontal as SlidersIcon } from "lucide";
+import {
+  CalendarClock as CalendarClockIcon,
+  CalendarDays as CalendarDaysIcon,
+  Droplet as DropletIcon,
+  Flame as FlameIcon,
+  Hand as HandIcon,
+  type IconNode,
+  LogOut as LogOutIcon,
+  Moon as MoonIcon,
+  PartyPopper as PartyPopperIcon,
+  Plane as PlaneIcon,
+  Power as PowerIcon,
+  SlidersHorizontal as SlidersIcon,
+  Snowflake as SnowflakeIcon,
+  Sun as SunIcon,
+} from "lucide";
 import { Show, createMemo, createSignal } from "solid-js";
 import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
@@ -10,34 +25,55 @@ import { useLive } from "./live";
 /** The modes chosen here; Party and Vacation have their own pages, Manual is for the installer */
 const MODES = ["Standby", "Auto1", "Auto2", "Heating", "Reduce", "Summer", "Cooling"];
 
-/** Shorter labels where the room is short */
-const SHORT: Record<string, () => string> = {
-  Auto1: () => t("dashboard.mode.auto", { n: 1 }),
-  Auto2: () => t("dashboard.mode.auto", { n: 2 }),
+const ICON: Record<string, IconNode> = {
+  Standby: PowerIcon,
+  Auto1: CalendarClockIcon,
+  Auto2: CalendarClockIcon,
+  Heating: FlameIcon,
+  Reduce: MoonIcon,
+  Summer: SunIcon,
+  Cooling: SnowflakeIcon,
+  Manual: HandIcon,
+  Party: PartyPopperIcon,
+  Vacation: PlaneIcon,
 };
 
-/** The operating mode and the actions used most */
+/** What a mode does, in one line */
+const ABOUT: Record<string, () => string> = {
+  Standby: () => t("dashboard.mode.about.Standby"),
+  Auto1: () => t("dashboard.mode.about.Auto1"),
+  Auto2: () => t("dashboard.mode.about.Auto2"),
+  Heating: () => t("dashboard.mode.about.Heating"),
+  Reduce: () => t("dashboard.mode.about.Reduce"),
+  Summer: () => t("dashboard.mode.about.Summer"),
+  Cooling: () => t("dashboard.mode.about.Cooling"),
+};
+
+/** The operating mode and the actions used most; the mode changes only after a confirmation */
 export function ModeCard(): JSX.Element {
   const live = useLive();
   const write = useWrite();
   const { params } = useCatalog();
   const [pending, setPending] = createSignal<string>();
   const [error, setError] = createSignal<string>();
-  const device = useDevice();
-  const narrow = () => device.narrow();
+  const [choosing, setChoosing] = createSignal(false);
+  const [choice, setChoice] = createSignal<string>();
 
+  const variants = () => variantsOf(params().get("operating_mode"));
+  const label = (code: string) => {
+    const variant = variants().find((v) => v.code === code);
+    return variant ? localized(variant.label, language()) : code;
+  };
   const options = createMemo(() =>
-    variantsOf(params().get("operating_mode"))
+    variants()
       .filter((v) => MODES.includes(v.code))
       .sort((a, b) => MODES.indexOf(a.code) - MODES.indexOf(b.code))
-      .map((v) => ({ value: v.code, label: localized(v.label, language()), short: SHORT[v.code]?.() })),
+      .map((v) => ({ value: v.code, label: localized(v.label, language()), description: ABOUT[v.code]?.(), icon: ICON[v.code] })),
   );
-  const current = () => pending() ?? live.code("hg1", "operating_mode");
-  const other = () => {
-    const code = live.code("hg1", "operating_mode");
-    if (!code || MODES.includes(code)) return undefined;
-    const variant = variantsOf(params().get("operating_mode")).find((v) => v.code === code);
-    return variant ? localized(variant.label, language()) : code;
+  const current = () => live.code("hg1", "operating_mode");
+  const changed = () => {
+    const code = choice();
+    return code && code !== current() ? code : undefined;
   };
 
   const run = async (key: string, action: () => Promise<void>) => {
@@ -51,23 +87,33 @@ export function ModeCard(): JSX.Element {
       setPending(undefined);
     }
   };
-  const setMode = (code: string) => run(code, () => write("hg1", "operating_mode", code));
+  const open = () => {
+    setChoice(current());
+    setChoosing(true);
+  };
   const loading = () => live.bool("hg1", "load_hot_water") === true;
 
   return (
-    <Card
-      title={t("dashboard.mode.title")}
-      icon={SlidersIcon}
-      level={2}
-      subtitle={<Show when={other()}>{(label) => t("dashboard.mode.other", { mode: label() })}</Show>}
-    >
+    <Card title={t("dashboard.mode.title")} icon={SlidersIcon} level={2}>
       <Stack gap={4}>
-        <Show
-          when={narrow()}
-          fallback={<SegmentedControl label={t("dashboard.mode.title")} hideLabel options={options()} value={current()} onChange={setMode} block />}
-        >
-          <Select label={t("dashboard.mode.title")} hideLabel options={options()} value={current()} onChange={setMode} block />
-        </Show>
+        <Cluster gap={3} justify="between" align="center">
+          <Cluster gap={3} align="center" nowrap>
+            <Avatar name={current() ? label(current()!) : "–"} icon={ICON[current() ?? ""] ?? SlidersIcon} />
+            <Stack gap={0}>
+              <Text weight="semibold">{current() ? label(current()!) : t("dashboard.status.unknown")}</Text>
+              <Show when={current()}>
+                {(code) => (
+                  <Text tone="muted" size="sm">
+                    {ABOUT[code()]?.() ?? t("dashboard.mode.about.other")}
+                  </Text>
+                )}
+              </Show>
+            </Stack>
+          </Cluster>
+          <Button onClick={open}>
+            {t("dashboard.mode.change")}
+          </Button>
+        </Cluster>
         <Cluster gap={2}>
           <Button
             variant="primary"
@@ -90,6 +136,22 @@ export function ModeCard(): JSX.Element {
         </Cluster>
         <Show when={error()}>{(message) => <Text tone="danger">{message()}</Text>}</Show>
       </Stack>
+      <Dialog
+        open={choosing()}
+        onClose={() => setChoosing(false)}
+        title={t("dashboard.mode.dialogTitle")}
+        description={t("dashboard.mode.dialogText")}
+        icon={SlidersIcon}
+        onSubmit={async () => {
+          const code = changed();
+          if (code) await write("hg1", "operating_mode", code);
+        }}
+        submitLabel={t("dashboard.mode.switch")}
+        submitIcon={changed() ? ICON[changed()!] : undefined}
+        submitDisabled={!changed()}
+      >
+        <RadioGroup label={t("dashboard.mode.title")} hideLabel options={options()} value={choice()} onChange={setChoice} />
+      </Dialog>
     </Card>
   );
 }
