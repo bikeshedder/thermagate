@@ -1,9 +1,10 @@
-import { Card, DescriptionList, Skeleton, Text, useLocale } from "@kiesel-ui/kiesel";
+import { Card, DescriptionList, Meter, Skeleton, Stack, Text, useLocale } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { CalendarCheck as CalendarCheckIcon } from "lucide";
 import { Loading, Show, createMemo } from "solid-js";
 import { t } from "../../i18n";
 import { useNow } from "./live";
+import { modeSegments } from "./modes";
 import { type Summary, fetchSummary } from "./stats";
 
 /** Local midnight before `time` (unix seconds) */
@@ -51,5 +52,21 @@ function TodayList(props: { summary: Summary }): JSX.Element {
     },
     { label: t("dashboard.today.backupHeater"), value: kwh(s().backupHeater, 1) },
   ];
-  return <DescriptionList items={items()} />;
+  return (
+    <Stack gap={4}>
+      <DescriptionList items={items()} />
+      <Show when={s().electricity}>
+        {(e) => (
+          <Show when={modeSegments(e().byMode).length > 0}>
+            <Meter
+              label={t("dashboard.today.byMode")}
+              segments={modeSegments(e().byMode)}
+              max={Math.max(e().total ?? 0, 0.001)}
+              valueText={kwh(e().total, 1)}
+            />
+          </Show>
+        )}
+      </Show>
+    </Stack>
+  );
 }

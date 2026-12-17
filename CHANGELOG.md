@@ -75,7 +75,9 @@ history: see "Upgrading from thermagate 0.2" in the README.
   compressor ran all of them without a defrost.
 - Dashboard with a meter: the power draw and what is metered, the COP now
   while the compressor runs, the meter's COP for 24 h and 7 days, and
-  today's electricity to 0.1 kWh.
+  today's electricity to 0.1 kWh. Today and the last 7 days show it by mode
+  (heating, hot water, cooling, defrost, standby), the 7 days with the COP
+  for heating and for hot water.
 - The heat output of the heat pump alone (`heat_power_phx`), measured after
   the plate heat exchanger, before the backup heater.
 - Jump to a page or a parameter from the search in the top bar (Ctrl+K / ⌘K):

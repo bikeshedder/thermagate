@@ -4,7 +4,8 @@ import { ChartColumn as ChartColumnIcon } from "lucide";
 import { Loading, Show, createMemo } from "solid-js";
 import { t } from "../../i18n";
 import { useNow } from "./live";
-import { DAY, type Day, fetchDaily } from "./stats";
+import { modeSegments } from "./modes";
+import { DAY, type Day, type Summary, fetchDaily, fetchSummary } from "./stats";
 
 /** Below this much electrical energy (whole kWh) a COP from the counters says too little */
 const MIN_COP_KWH = 5;
@@ -29,23 +30,23 @@ export function EnergyCard(): JSX.Element {
   const days = createMemo(async () => {
     const to = time();
     const from = midnight(to, 6);
-    const list = await fetchDaily(from, to).catch(() => null);
-    return list?.length ? { from, list } : null;
+    const [list, week] = await Promise.all([fetchDaily(from, to).catch(() => null), fetchSummary(from, to).catch(() => null)]);
+    return list?.length ? { from, list, week } : null;
   });
   return (
     <Card title={t("dashboard.energy.title")} subtitle={t("dashboard.energy.unit")} icon={ChartColumnIcon} level={2}>
       <Loading fallback={<Skeleton lines={6} />}>
         <Show when={days()} fallback={<Text tone="muted">{t("dashboard.energy.empty")}</Text>}>
-          {(d) => <EnergyChart from={d().from} days={d().list} />}
+          {(d) => <EnergyChart from={d().from} days={d().list} week={d().week} />}
         </Show>
       </Loading>
     </Card>
   );
 }
 
-function EnergyChart(props: { from: number; days: Day[] }): JSX.Element {
+function EnergyChart(props: { from: number; days: Day[]; week: Summary | null }): JSX.Element {
   const locale = useLocale();
-  const kwh = (value: number) => t("units.kilowattHour", { value: locale.number(value, { maximumFractionDigits: 0 }) });
+  const kwh = (value: number, digits = 0) => t("units.kilowattHour", { value: locale.number(value, { maximumFractionDigits: digits }) });
   const byDate = () => new Map(props.days.map((d) => [d.date, d]));
   const items = () =>
     Array.from({ length: 7 }, (_, i) => {
@@ -63,20 +64,58 @@ function EnergyChart(props: { from: number; days: Day[] }): JSX.Element {
         ],
       };
     });
+  /** The meter's electricity per day, by mode */
+  const electricityItems = () =>
+    items().map((item) => {
+      const e = byDate().get(item.key)?.electricity;
+      return { key: item.key, label: item.label, value: e?.total ?? undefined, segments: e ? modeSegments(e.byMode) : [] };
+    });
   const sum = (key: string) => props.days.reduce((total, d) => total + (d.counters[key] ?? 0), 0);
   const heat = () => sum("energy_hp_heating") + sum("energy_hot_water");
   const electrical = () => sum("energy_electrical");
-  const cop = () => (electrical() >= MIN_COP_KWH ? locale.number(heat() / electrical(), { maximumFractionDigits: 1, minimumFractionDigits: 1 }) : "–");
+  const copText = (value: number | null | undefined) =>
+    value == null ? "–" : locale.number(value, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+  const cop = () => (electrical() >= MIN_COP_KWH ? copText(heat() / electrical()) : "–");
+  const metered = () => props.week?.electricity;
   return (
     <Stack gap={4}>
       <BarChart label={t("dashboard.energy.title")} items={items()} orientation="columns" format={(v) => locale.number(v, { maximumFractionDigits: 0 })} selected={items()[6].key} />
-      <DescriptionList
-        items={[
-          { label: t("dashboard.energy.heat7d"), value: kwh(heat()) },
-          { label: t("dashboard.energy.electrical7d"), value: kwh(electrical()) },
-          { label: t("dashboard.energy.cop7d"), value: cop() },
-        ]}
-      />
+      <Show
+        when={metered()}
+        fallback={
+          <DescriptionList
+            items={[
+              { label: t("dashboard.energy.heat7d"), value: kwh(heat()) },
+              { label: t("dashboard.energy.electrical7d"), value: kwh(electrical()) },
+              { label: t("dashboard.energy.cop7d"), value: cop() },
+            ]}
+          />
+        }
+      >
+        {(e) => (
+          <>
+            <Text tone="muted">
+              {t("dashboard.energy.electricityUnit")}
+            </Text>
+            <BarChart
+              label={t("dashboard.energy.electricityUnit")}
+              items={electricityItems()}
+              orientation="columns"
+              format={(v) => locale.number(v, { maximumFractionDigits: 1 })}
+              selected={items()[6].key}
+            />
+            <DescriptionList
+              items={[
+                { label: t("dashboard.energy.heat7d"), value: kwh(heat()) },
+                { label: t("dashboard.energy.electrical7d"), value: kwh(e().total ?? 0, 1) },
+                { label: t("dashboard.energy.cop7d"), value: copText(e().cop) },
+                { label: t("dashboard.energy.copHeating"), value: copText(e().copByMode.heating) },
+                { label: t("dashboard.energy.copHotWater"), value: copText(e().copByMode.hotWater) },
+              ]}
+            />
+          </>
+        )}
+      </Show>
     </Stack>
   );
 }
