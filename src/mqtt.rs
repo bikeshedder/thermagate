@@ -30,7 +30,7 @@ use crate::{
     can::{device::Device, driver::BusState},
     catalog::param::{Param, ParamType},
     config::{Config, Language},
-    history::derived::{DERIVED, Derived},
+    history::derived::{COP, DERIVED, Derived},
     model::{unit::Unit, value::Value},
 };
 
@@ -89,6 +89,8 @@ pub struct Publisher {
     /// The name of the gateway, which prefixes the device names.
     name: String,
     language: Language,
+    /// A meter is configured: the live COP is published
+    metered: bool,
 }
 
 impl Publisher {
@@ -133,6 +135,7 @@ impl Publisher {
                 handle,
                 name: config.device.name.clone(),
                 language: config.language,
+                metered: !config.meter.is_empty(),
             },
             commands,
         ))
@@ -165,6 +168,7 @@ impl Publisher {
         let derived: Vec<_> = if device == Device::HG1 {
             DERIVED
                 .iter()
+                .chain(self.metered.then_some(&COP))
                 .map(|def| (def.name, add_derived(&mut child, def, self.language)))
                 .collect()
         } else {
@@ -181,10 +185,13 @@ impl Publisher {
         self.handle.client().clone()
     }
 
-    /// Publishes a derived value (`heat_power`, …)
-    pub fn publish_derived(&self, name: &str, value: f64) {
+    /// Publishes a derived value (`heat_power`, …); unknown if `None`
+    pub fn publish_derived(&self, name: &str, value: Option<f64>) {
         if let Some(state) = self.derived.lock().unwrap().get(name) {
-            state.publish(DynValue::Float(value));
+            match value {
+                Some(value) => state.publish(DynValue::Float(value)),
+                None => state.clear(),
+            }
         }
     }
 
@@ -255,7 +262,13 @@ fn add_param(
 /// Adds the sensor of a derived value, keyed by its name (param IDs are
 /// hex numbers, so they can't collide)
 fn add_derived(set: &mut EntitySet<Command>, def: &Derived, language: Language) -> State<DynValue> {
-    let (hass_unit, _, device_class) = hass_unit(def.unit, false);
+    let (hass_unit, device_class) = match def.unit {
+        Some(unit) => {
+            let (hass_unit, _, device_class) = hass_unit(unit, false);
+            (Some(hass_unit), device_class)
+        }
+        None => (None, None),
+    };
     let name = match language {
         Language::DE => def.label.1,
         Language::EN => def.label.0,
@@ -263,7 +276,7 @@ fn add_derived(set: &mut EntitySet<Command>, def: &Derived, language: Language) 
     set.sensor::<f64>(def.name)
         .key(def.name)
         .name(name)
-        .unit(hass_unit)
+        .maybe(hass_unit, |sensor, unit| sensor.unit(unit))
         .state_class(StateClass::Measurement)
         .maybe(device_class, |sensor, class| sensor.device_class(class))
         .into()

@@ -19,7 +19,7 @@ pub struct Derived {
     pub name: &'static str,
     /// English, German
     pub label: (&'static str, &'static str),
-    pub unit: Unit,
+    pub unit: Option<Unit>,
     /// Decimals of the stored integers
     pub scale: u32,
     pub inputs: &'static [(Device, &'static str)],
@@ -60,7 +60,7 @@ pub const DERIVED: &[Derived] = &[
     Derived {
         name: "delta_t",
         label: ("Delta T", "Spreizung"),
-        unit: Unit::Kelvin,
+        unit: Some(Unit::Kelvin),
         scale: 2,
         inputs: &[
             (Device::HG1, "feed_temperature_current"),
@@ -72,7 +72,7 @@ pub const DERIVED: &[Derived] = &[
     Derived {
         name: "heat_power",
         label: ("Heat output", "Heizleistung"),
-        unit: Unit::KiloWatt,
+        unit: Some(Unit::KiloWatt),
         scale: 3,
         inputs: &[
             (Device::HG1, "volume_flow"),
@@ -85,7 +85,7 @@ pub const DERIVED: &[Derived] = &[
     Derived {
         name: "heat_power_phx",
         label: ("Heat output heat pump", "Heizleistung Wärmepumpe"),
-        unit: Unit::KiloWatt,
+        unit: Some(Unit::KiloWatt),
         scale: 3,
         // after the plate heat exchanger, before the backup heater: what
         // the compressor made
@@ -100,7 +100,7 @@ pub const DERIVED: &[Derived] = &[
     Derived {
         name: "feed_deviation",
         label: ("Supply deviation", "Abweichung Vorlauf"),
-        unit: Unit::Kelvin,
+        unit: Some(Unit::Kelvin),
         scale: 2,
         inputs: &[
             (Device::HG1, "feed_temperature_current"),
@@ -112,7 +112,7 @@ pub const DERIVED: &[Derived] = &[
     Derived {
         name: "hc2_feed_deviation",
         label: ("Supply deviation mixer 2", "Abweichung Vorlauf Mischer 2"),
-        unit: Unit::Kelvin,
+        unit: Some(Unit::Kelvin),
         scale: 2,
         inputs: &[
             (Device::HCM2, "feed_temp_hc_current"),
@@ -123,9 +123,21 @@ pub const DERIVED: &[Derived] = &[
     },
 ];
 
+/// The COP of the last minutes, from the meters' power (see
+/// `meter::LiveCop`): not paired from params
+pub static COP: Derived = Derived {
+    name: "cop",
+    label: ("COP", "COP"),
+    unit: None,
+    scale: 2,
+    inputs: &[],
+    formula: |_| f64::NAN,
+    condition: None,
+};
+
 /// The derived series called `name`
 pub fn by_name(name: &str) -> Option<&'static Derived> {
-    DERIVED.iter().find(|d| d.name == name)
+    DERIVED.iter().chain([&COP]).find(|d| d.name == name)
 }
 
 /// A param of a device: (device, param ID)

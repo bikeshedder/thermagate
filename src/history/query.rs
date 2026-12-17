@@ -555,7 +555,7 @@ impl Ctx<'_> {
     /// The unit and scale of a series
     fn meta(&self, device: &str, param: &str) -> Option<(Option<Unit>, u32)> {
         if device == derived::DEVICE {
-            return derived::by_name(param).map(|d| (Some(d.unit), d.scale));
+            return derived::by_name(param).map(|d| (d.unit, d.scale));
         }
         if device.starts_with("meter_") {
             return match param {

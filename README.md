@@ -129,7 +129,7 @@ energy = { topic = "ds100/energy", unit = "kWh" }    # Wh or kWh
 
 A meter needs `power`, `energy` or both; thermagate derives the missing one, the power from the steps of the counter (over at least 30 s) or the energy by adding up the power since the start. A payload is either the number itself or JSON: `json` is a JSON pointer to the number, e.g. `json = "/ENERGY/Power"`. A meter that sends nothing for two minutes is unknown. The history keeps each meter's power and counter (`meter_<id>`); the summaries split its electricity by the heat pump's mode, a defrost counted toward the heating or hot water it interrupted in that mode's COP.
 
-The live values show under the device `meter`: `power` (W) and `energy` (kWh) of all meters together, and with more than one meter each meter's `<id>_power`. `measures` says which parts of the heat pump a meter covers, so a meter on the outdoor unit alone is not compared with the heat output of the backup heater.
+The live values show under the device `meter`: `power` (W) and `energy` (kWh) of all meters together, and with more than one meter each meter's `<id>_power`. `measures` says which parts of the heat pump a meter covers, so a meter on the outdoor unit alone is not compared with the heat output of the backup heater. With a meter there is a live COP (`derived/cop`, also in Home Assistant): the heat output over the metered power of the last 10 minutes, while the compressor ran all of them without a defrost.
 
 ## Home Assistant
 

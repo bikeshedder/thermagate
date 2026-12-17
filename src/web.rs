@@ -30,7 +30,11 @@ use crate::{
     catalog::{Catalog, pages::Pages, param::Param as CatalogParam},
     commands::gateway::{Params, WriteError},
     config::HttpConfig,
-    history::{History, HistoryError, Source, derived::DERIVED, unix_now},
+    history::{
+        History, HistoryError, Source,
+        derived::{COP, DERIVED},
+        unix_now,
+    },
     model::{string::MultilingualString, unit::Unit, value::Value},
     utils::warn_if_err,
 };
@@ -287,7 +291,7 @@ struct WebCatalog<'a> {
 struct DerivedInfo {
     name: &'static str,
     label: MultilingualString,
-    unit: Unit,
+    unit: Option<Unit>,
     scale: u32,
 }
 
@@ -298,6 +302,7 @@ async fn get_catalog(state: State<AppState>) -> impl IntoResponse {
         pages: state.catalog.pages.clone(),
         derived: DERIVED
             .iter()
+            .chain([&COP])
             .map(|d| DerivedInfo {
                 name: d.name,
                 label: MultilingualString {

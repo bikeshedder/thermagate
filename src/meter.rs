@@ -303,6 +303,8 @@ pub fn series_device(id: &str) -> String {
 /// The meters, read by [`run`]
 pub struct Meters {
     pub meters: Vec<Meter>,
+    /// The COP of the last minutes
+    pub cop: LiveCop,
     started: Instant,
 }
 
@@ -322,6 +324,7 @@ impl Meters {
                     config: config.clone(),
                 })
                 .collect(),
+            cop: LiveCop::default(),
             started: Instant::now(),
         }
     }
@@ -329,6 +332,16 @@ impl Meters {
     /// Seconds since the meters were made: the clock of their readings
     pub fn now(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
+    }
+
+    /// The derived heat the COP is made of: after the backup heater if the
+    /// meters measure it, else after the plate heat exchanger
+    pub fn heat_series(&self) -> &'static str {
+        if self.parts().contains(&Part::BackupHeater) {
+            "heat_power"
+        } else {
+            "heat_power_phx"
+        }
     }
 
     /// The parts the meters measure
@@ -369,6 +382,102 @@ impl Meters {
         }
         values
     }
+}
+
+/// How long the live COP looks back, in seconds
+pub const COP_WINDOW: f64 = 600.0;
+
+/// How much of the start of the window samples may miss, in seconds
+const COP_SLACK: f64 = 60.0;
+
+/// Below this many W the COP isn't worth showing
+const COP_MIN_WATTS: f64 = 50.0;
+
+/// The COP of the last [`COP_WINDOW`] seconds: the heat's average over the
+/// metered power's. Only while the compressor ran the whole window without
+/// a defrost and the meters weren't stale. The times are [`Meters::now`].
+#[derive(Debug, Default)]
+pub struct LiveCop {
+    /// (t, W) of the meters together
+    power: Vec<(f64, f64)>,
+    /// (t, kW)
+    heat: Vec<(f64, f64)>,
+    running_since: Option<f64>,
+    /// When the last defrost was seen; `INFINITY` while it lasts
+    defrost: Option<f64>,
+}
+
+impl LiveCop {
+    /// The compressor's state came
+    pub fn compressor(&mut self, on: bool, t: f64) {
+        match (on, self.running_since) {
+            (true, None) => self.running_since = Some(t),
+            (false, _) => self.running_since = None,
+            _ => {}
+        }
+    }
+
+    /// The heat pump's mode came: whether it defrosts
+    pub fn mode(&mut self, defrost: bool, t: f64) {
+        match (defrost, self.defrost) {
+            (true, _) => self.defrost = Some(f64::INFINITY),
+            (false, Some(f64::INFINITY)) => self.defrost = Some(t),
+            _ => {}
+        }
+    }
+
+    /// The meters' power came; `None` while one is stale or unknown
+    pub fn power(&mut self, watts: Option<f64>, t: f64) {
+        match watts {
+            Some(watts) if self.power.last().is_none_or(|(_, w)| *w != watts) => {
+                self.power.push((t, watts));
+                prune(&mut self.power, t);
+            }
+            Some(_) => {}
+            None => self.power.clear(),
+        }
+    }
+
+    /// A heat value came (kW): the COP now, if there is one
+    pub fn heat(&mut self, kw: f64, t: f64) -> Option<f64> {
+        self.heat.push((t, kw));
+        prune(&mut self.heat, t);
+        let start = t - COP_WINDOW;
+        if self.running_since.is_none_or(|since| since > start)
+            || self.defrost.is_some_and(|d| d > start)
+        {
+            return None;
+        }
+        let heat = average(&self.heat, start, t)?;
+        let watts = average(&self.power, start, t)?;
+        (watts >= COP_MIN_WATTS).then(|| heat * 1000.0 / watts)
+    }
+}
+
+/// Drops the samples that ended before the window, keeping the one that
+/// holds at its start
+fn prune(samples: &mut Vec<(f64, f64)>, now: f64) {
+    let start = now - COP_WINDOW;
+    let held = samples.iter().rposition(|(t, _)| *t <= start).unwrap_or(0);
+    samples.drain(..held);
+}
+
+/// The average of `samples` over `from..to`, each held until the next;
+/// unknown if they start more than [`COP_SLACK`] late
+fn average(samples: &[(f64, f64)], from: f64, to: f64) -> Option<f64> {
+    if samples.first()?.0 > from + COP_SLACK {
+        return None;
+    }
+    let mut area = 0.0;
+    for (i, (t, value)) in samples.iter().enumerate() {
+        let end = samples.get(i + 1).map_or(to, |(next, _)| *next).min(to);
+        let begin = t.max(from);
+        if end > begin {
+            area += value * (end - begin);
+        }
+    }
+    let covered = to - samples[0].0.max(from);
+    (covered > 0.0).then(|| area / covered)
 }
 
 /// What the meters' values go to
@@ -461,7 +570,13 @@ pub async fn run(client: Client, meters: Arc<Mutex<Meters>>, sink: impl Sink) {
             }
             _ = tick.tick() => {}
         }
-        let values = meters.lock().await.values();
+        let values = {
+            let mut meters = meters.lock().await;
+            let values = meters.values();
+            let now = meters.now();
+            meters.cop.power(values[0].1, now);
+            values
+        };
         if values != last {
             last = values.clone();
             sink.update(values).await;
@@ -671,5 +786,38 @@ mod tests {
         let values = rx.recv().await.unwrap();
         assert_eq!(value(&values, "power"), Some(812.0));
         assert_eq!(value(&values, "energy"), Some(1234.5));
+    }
+
+    #[test]
+    fn live_cop() {
+        let mut cop = LiveCop::default();
+        cop.compressor(true, 0.0);
+        cop.mode(false, 0.0);
+        let mut results = Vec::new();
+        for t in (0..=700).step_by(10) {
+            cop.power(Some(if t % 20 == 0 { 900.0 } else { 1100.0 }), t as f64);
+            results.push(cop.heat(4.0, t as f64));
+        }
+        // not yet running the whole window
+        assert_eq!(results[50], None);
+        let now = results[70].unwrap();
+        assert!((now - 4.0).abs() < 0.01, "{now}");
+        // a defrost: nothing until it is a window ago
+        cop.mode(true, 710.0);
+        assert_eq!(cop.heat(4.0, 720.0), None);
+        cop.mode(false, 900.0);
+        for t in (730..=1490).step_by(10) {
+            assert_eq!(cop.heat(4.0, t as f64), None, "{t}");
+        }
+        assert!(cop.heat(4.0, 1510.0).is_some());
+        // a stale meter
+        cop.power(None, 1520.0);
+        assert_eq!(cop.heat(4.0, 1530.0), None);
+        // the compressor stopped
+        cop.power(Some(1000.0), 1530.0);
+        cop.compressor(false, 1540.0);
+        cop.compressor(true, 1550.0);
+        assert_eq!(cop.heat(4.0, 2100.0), None);
+        assert!(cop.heat(4.0, 2200.0).is_some());
     }
 }

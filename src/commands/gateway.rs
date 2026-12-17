@@ -139,6 +139,8 @@ pub struct Params {
     write_settle: Duration,
     /// Keeps the values and changes in the history
     pub recorder: Recorder,
+    /// The electricity meters, if there are any
+    meters: Option<Arc<tokio::sync::Mutex<Meters>>>,
 }
 
 impl Params {
@@ -296,6 +298,26 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     } else {
         (Recorder::disabled(), None)
     };
+    let meters = if config.meter.is_empty() {
+        None
+    } else {
+        // a counter made from the power goes on where it stopped
+        let mut counters = HashMap::new();
+        if let Some(history) = &history {
+            for m in config.meter.iter().filter(|m| m.energy.is_none()) {
+                let device = meter::series_device(&m.id);
+                match history.last_counter(&device, "energy").await {
+                    Ok(Some(wh)) => {
+                        counters.insert(m.id.clone(), wh as f64);
+                    }
+                    Ok(None) => {}
+                    Err(e) => warn!("Meter {}: can't read its last counter: {e}", m.id),
+                }
+            }
+        }
+        let meters = Meters::new(&config.meter, |id| counters.get(id).copied());
+        Some(Arc::new(tokio::sync::Mutex::new(meters)))
+    };
     let params: Params = Params {
         values: Arc::new(Mutex::new(HashMap::new())),
         tx: params_tx,
@@ -305,6 +327,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         writes_tx,
         write_settle: config.query.write_settle,
         recorder: recorder.clone(),
+        meters,
     };
     info!(
         "Publishing to the MQTT broker at {}:{}",
@@ -353,25 +376,10 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         queries_tx,
     ));
     tokio::spawn(scanner.clone().start());
-    if !config.meter.is_empty() {
+    if let Some(meters) = &params.meters {
         info!("Reading {} meter(s) from MQTT", config.meter.len());
-        // a counter made from the power goes on where it stopped
-        let mut counters = HashMap::new();
-        if let Some(history) = &history {
-            for m in config.meter.iter().filter(|m| m.energy.is_none()) {
-                let device = meter::series_device(&m.id);
-                match history.last_counter(&device, "energy").await {
-                    Ok(Some(wh)) => {
-                        counters.insert(m.id.clone(), wh as f64);
-                    }
-                    Ok(None) => {}
-                    Err(e) => warn!("Meter {}: can't read its last counter: {e}", m.id),
-                }
-            }
-        }
-        let meters = Meters::new(&config.meter, |id| counters.get(id).copied());
-        let meters = Arc::new(tokio::sync::Mutex::new(meters));
-        tokio::spawn(meter::run(meter_client, meters, MeterSink(params.clone())));
+        let sink = MeterSink(params.clone());
+        tokio::spawn(meter::run(meter_client, meters.clone(), sink));
     }
     if history.is_some() {
         tokio::spawn(read_device_months(params.clone(), catalog.clone()));
@@ -724,9 +732,47 @@ impl Params {
     /// publishes it
     async fn derived(&self, def: &'static Derived, t: i64, value: f64, publisher: &Publisher) {
         self.recorder.derived(def, t, value);
-        publisher.publish_derived(def.name, value);
+        publisher.publish_derived(def.name, Some(value));
         self.pseudo(derived::DEVICE, def.name, Some(value), def.scale)
             .await;
+        // the heat the live COP is made of
+        let Some(meters) = &self.meters else {
+            return;
+        };
+        let cop = {
+            let mut meters = meters.lock().await;
+            if def.name != meters.heat_series() {
+                return;
+            }
+            let now = meters.now();
+            meters.cop.heat(value, now)
+        };
+        if let Some(cop) = cop {
+            self.recorder.derived(&derived::COP, t, cop);
+        }
+        publisher.publish_derived(derived::COP.name, cop);
+        self.pseudo(derived::DEVICE, derived::COP.name, cop, derived::COP.scale)
+            .await;
+    }
+
+    /// A value the live COP depends on came: the compressor's or the mode
+    async fn cop_condition(&self, device: Device, param: &CatalogParam, value: Option<&Value>) {
+        let Some(meters) = &self.meters else {
+            return;
+        };
+        let state = match (device, param.name.as_str(), value) {
+            (Device::Outdoor, "status_compressor", Some(Value::Bool(on))) => Ok(*on),
+            (Device::HG1, "mode", Some(Value::Enum16(_, code))) => {
+                Err(code.is_some_and(|c| c.as_str() == "Defrost"))
+            }
+            _ => return,
+        };
+        let mut meters = meters.lock().await;
+        let now = meters.now();
+        match state {
+            Ok(on) => meters.cop.compressor(on, now),
+            Err(defrost) => meters.cop.mode(defrost, now),
+        }
     }
 
     /// Keeps a value of a pseudo device like a param's value and sends it
@@ -833,6 +879,9 @@ async fn recv_params(
                     .last
                     .insert((message.sender, param.id), Instant::now());
                 publisher.publish(message.sender, param, value.as_ref());
+                params
+                    .cop_condition(message.sender, param, value.as_ref())
+                    .await;
                 let _ = params.tx.send(Arc::new(ParamUpdate {
                     device: message.sender.into(),
                     param: param.into(),
@@ -938,6 +987,7 @@ mod tests {
             writes_tx,
             write_settle: Duration::ZERO,
             recorder: Recorder::disabled(),
+            meters: None,
         };
         (params, reads_rx, writes_rx)
     }
