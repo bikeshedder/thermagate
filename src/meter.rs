@@ -9,12 +9,13 @@
 
 use std::{collections::HashSet, fmt, sync::Arc, time::Duration};
 
-use heinzel_sdk::mqtt::{Client, QoS, Subscription};
+use heinzel_sdk::mqtt::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::Value as Json;
 use thiserror::Error;
 use tokio::{sync::Mutex, time::Instant};
 use tracing::{info, warn};
+
+use crate::mqtt_input::{self, Received};
 
 /// No message for this long: the meter's values are unknown
 pub const STALE: f64 = 120.0;
@@ -131,11 +132,11 @@ pub fn check(meters: &[MeterConfig]) -> Result<(), MeterConfigError> {
             meter.energy.as_ref().map(|s| (&s.topic, &s.json)),
         ];
         for (topic, json) in sources.into_iter().flatten() {
-            if topic.is_empty() || topic.contains(['+', '#']) {
+            if !mqtt_input::valid_topic(topic) {
                 return Err(MeterConfigError::InvalidTopic(id.clone(), topic.clone()));
             }
             if let Some(pointer) = json
-                && !pointer.starts_with('/')
+                && !mqtt_input::valid_pointer(pointer)
             {
                 return Err(MeterConfigError::InvalidPointer(
                     id.clone(),
@@ -145,24 +146,6 @@ pub fn check(meters: &[MeterConfig]) -> Result<(), MeterConfigError> {
         }
     }
     Ok(())
-}
-
-/// The number in `payload`: the payload itself, or the value at `pointer`
-/// in a JSON payload
-pub fn parse(payload: &[u8], pointer: Option<&str>) -> Option<f64> {
-    let text = std::str::from_utf8(payload).ok()?.trim();
-    let value = match pointer {
-        None => text.parse::<f64>().ok()?,
-        Some(pointer) => {
-            let json: Json = serde_json::from_str(text).ok()?;
-            match json.pointer(pointer)? {
-                Json::Number(n) => n.as_f64()?,
-                Json::String(s) => s.trim().parse().ok()?,
-                _ => return None,
-            }
-        }
-    };
-    value.is_finite().then_some(value)
 }
 
 impl PowerUnit {
@@ -557,7 +540,6 @@ enum Kind {
 /// Reads the meters from MQTT until the client closes; hands every change to
 /// `sink`, and checks for stale meters every 10 s
 pub async fn run(client: Client, meters: Arc<Mutex<Meters>>, sink: impl Sink) {
-    let mut subscriptions: Vec<(usize, Kind, Option<String>, Subscription)> = Vec::new();
     let configs: Vec<MeterConfig> = meters
         .lock()
         .await
@@ -565,46 +547,32 @@ pub async fn run(client: Client, meters: Arc<Mutex<Meters>>, sink: impl Sink) {
         .iter()
         .map(|m| m.config.clone())
         .collect();
+    let mut sources = Vec::new();
     for (index, config) in configs.iter().enumerate() {
-        let sources = [
-            config
-                .power
-                .as_ref()
-                .map(|s| (&s.topic, Kind::Power(s.unit), s.json.clone())),
-            config
-                .energy
-                .as_ref()
-                .map(|s| (&s.topic, Kind::Energy(s.unit), s.json.clone())),
-        ];
-        for (topic, kind, json) in sources.into_iter().flatten() {
-            match client.subscribe(topic.clone(), QoS::AtLeastOnce).await {
-                Ok(subscription) => subscriptions.push((index, kind, json, subscription)),
-                Err(e) => warn!("Meter {}: can't subscribe to {topic}: {e}", config.id),
-            }
+        if let Some(s) = &config.power {
+            sources.push((
+                (index, Kind::Power(s.unit)),
+                s.topic.clone(),
+                s.json.clone(),
+            ));
+        }
+        if let Some(s) = &config.energy {
+            sources.push((
+                (index, Kind::Energy(s.unit)),
+                s.topic.clone(),
+                s.json.clone(),
+            ));
         }
         info!("Reading meter {} ({:?})", config.id, config.measures);
     }
-    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-    for (index, kind, json, mut subscription) in subscriptions {
-        let tx = tx.clone();
-        tokio::spawn(async move {
-            while let Some(message) = subscription.recv().await {
-                let value = parse(&message.payload, json.as_deref());
-                let received = (index, kind, value, message.retain, message.topic);
-                if tx.send(received).await.is_err() {
-                    break;
-                }
-            }
-        });
-    }
-    drop(tx);
+    let mut rx = mqtt_input::subscribe(&client, sources).await;
     let mut tick = tokio::time::interval(Duration::from_secs(10));
     let mut last = Vec::new();
     let mut warned = HashSet::new();
     loop {
         tokio::select! {
             received = rx.recv() => {
-                let Some((index, kind, value, retained, topic)) = received else { break };
+                let Some(Received { key: (index, kind), value, retained, topic }) = received else { break };
                 let mut meters = meters.lock().await;
                 let now = meters.now();
                 let meter = &mut meters.meters[index];
@@ -645,6 +613,7 @@ pub async fn run(client: Client, meters: Arc<Mutex<Meters>>, sink: impl Sink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use heinzel_sdk::mqtt::QoS;
 
     fn meter(toml: &str) -> MeterConfig {
         toml::from_str(toml).unwrap()
@@ -656,19 +625,6 @@ mod tests {
         power = { topic = "energy_meter_heat_pump/state/power", unit = "W" }
         energy = { topic = "energy_meter_heat_pump/state/energy", unit = "Wh" }
     "#;
-
-    #[test]
-    fn parses_plain_and_json_payloads() {
-        assert_eq!(parse(b"1234.5", None), Some(1234.5));
-        assert_eq!(parse(b" 42\n", None), Some(42.0));
-        assert_eq!(parse(b"on", None), None);
-        assert_eq!(parse(b"NaN", None), None);
-        let json = br#"{"ENERGY": {"Power": 812, "Total": "3.25"}}"#;
-        assert_eq!(parse(json, Some("/ENERGY/Power")), Some(812.0));
-        assert_eq!(parse(json, Some("/ENERGY/Total")), Some(3.25));
-        assert_eq!(parse(json, Some("/ENERGY/Missing")), None);
-        assert_eq!(parse(b"12", Some("/x")), None);
-    }
 
     #[test]
     fn converts_units() {
