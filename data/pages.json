@@ -2,9 +2,22 @@
     {
         "path": "",
         "params": [
+            "hg1.current_error",
+            "hc1.room_temp",
+            "hg1.hot_water_temp_current",
+            "hg1.feed_temperature_current",
             "hg1.outside_temp",
+            "hg1.water_pressure",
+            "hg1.buh_current_output",
             "outdoor.status_compressor",
             "hg1.operating_mode",
+            "hc1.party",
+            "hc1.absent",
+            "hg1.load_hot_water",
+            "hc1.screed",
+            "hg1.quiet_mode",
+            "hg1.mode",
+            "hg1.external_request",
             "hg1.hot_water_active"
         ]
     },

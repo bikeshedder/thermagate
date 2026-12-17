@@ -21,7 +21,6 @@ import {
   Activity as ActivityIcon,
   Gauge as GaugeIcon,
   House as HouseIcon,
-  LayoutGrid as LayoutGridIcon,
   Radar as RadarIcon,
   TableProperties as TablePropertiesIcon,
   Thermometer as ThermometerIcon,
@@ -82,13 +81,14 @@ function Shell(props: { children: JSX.Element }) {
     const page = currentPage(pathname);
     if (page === undefined) return [];
     const segments = page ? page.split("/") : [];
-    return [
-      { label: t("app.nav.pages"), icon: LayoutGridIcon, href: "/pages" },
-      ...segments.map((_, i) => {
-        const path = segments.slice(0, i + 1).join("/");
-        return { label: pageName(path), href: i < segments.length - 1 ? `/pages/${path}` : undefined };
-      }),
-    ];
+    const crumbs = segments.map((_, i) => {
+      const path = segments.slice(0, i + 1).join("/");
+      return { label: pageName(path), href: i < segments.length - 1 ? `/pages/${path}` : undefined };
+    });
+    // a mixer's pages start with the mixer; the heat pump's with the heat pump and its overview
+    if (sectionRoot(page) !== "") return crumbs;
+    if (!page) return [{ label: t("app.nav.heatPump"), icon: HouseIcon }, { label: t("app.nav.pages") }];
+    return [{ label: t("app.nav.heatPump"), icon: HouseIcon, href: "/pages" }, ...crumbs];
   });
 
   return (
@@ -149,7 +149,7 @@ function Nav(props: { current: string | undefined; pathname: string; collapsed?:
         <SidebarItem label={t("dashboard.title")} icon={GaugeIcon} href="/" active={props.pathname === "/"} onClick={navigated} />
       </SidebarSection>
       <SidebarSection title={t("app.nav.heatPump")}>
-        <SidebarItem label={t("app.nav.pages")} icon={LayoutGridIcon} href="/pages" active={props.current === ""} onClick={navigated} />
+        <SidebarItem label={t("app.nav.pages")} icon={HouseIcon} href="/pages" active={props.current === ""} onClick={navigated} />
         <Loading fallback={<Skeleton lines={6} />}>
           <SectionPages root="" current={props.current} onNavigate={navigated} />
         </Loading>
