@@ -61,7 +61,11 @@ export function StatusCard(): JSX.Element {
     if (metered()) return s?.electricity?.cop != null ? n(s.electricity.cop) : "–";
     return s?.cop != null && (s.counters.energy_electrical ?? 0) >= MIN_COP_KWH ? n(s.cop) : "–";
   };
-  const kilowatts = (watts: number | undefined) => t("units.kilowatt", { value: n(watts === undefined ? undefined : watts / 1000, 2) });
+  /** Standby draws a few watts, so W below 1 kW and kW above */
+  const power = (watts: number | undefined) =>
+    watts !== undefined && Math.abs(watts) < 1000
+      ? t("units.watt", { value: n(watts, 0) })
+      : t("units.kilowatt", { value: n(watts === undefined ? undefined : watts / 1000, 2) });
   const meteredParts = (parts: Part[], missing: Part[]) =>
     missing.length === 0
       ? t("dashboard.status.meteredAll")
@@ -117,7 +121,7 @@ export function StatusCard(): JSX.Element {
             size={size()}
             label={t("dashboard.status.powerDraw")}
             icon={PlugIcon}
-            value={kilowatts(live.number("meter", "power"))}
+            value={power(live.number("meter", "power"))}
             delta={
               <Loading fallback={<Skeleton lines={1} />}>
                 <Show when={day()?.electricity}>
