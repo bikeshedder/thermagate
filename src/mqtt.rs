@@ -30,7 +30,7 @@ use crate::{
     can::{device::Device, driver::BusState},
     catalog::param::{Param, ParamType},
     config::{Config, Language},
-    history::derived::{COPS, DERIVED, Derived, EXT},
+    history::derived::{COPS, COPS_EXT, DERIVED, Derived, EXT},
     model::{unit::Unit, value::Value},
 };
 
@@ -173,6 +173,11 @@ impl Publisher {
                 .iter()
                 .chain(COPS.into_iter().filter(|_| self.metered))
                 .chain(EXT.into_iter().filter(|_| self.ext_heat))
+                .chain(
+                    COPS_EXT
+                        .into_iter()
+                        .filter(|_| self.metered && self.ext_heat),
+                )
                 .map(|def| (def.name, add_derived(&mut child, def, self.language)))
                 .collect()
         } else {

@@ -19,7 +19,7 @@ use super::{
     derived, scale,
     stats::{
         MinAvgMax, Timeline, compressor_runs, counter_delta, energy, meter_steps, min_avg_max,
-        runs, spread,
+        runs as runs_of, spread,
     },
     unix_now, value_of,
 };
@@ -51,6 +51,7 @@ const BACKUP_HEATER: (&str, &str) = ("hg1", "buh_current_output");
 const HEAT_POWER: (&str, &str) = (derived::DEVICE, "heat_power");
 const HEAT_POWER_PHX: (&str, &str) = (derived::DEVICE, "heat_power_phx");
 const DELTA_T: (&str, &str) = (derived::DEVICE, "delta_t");
+const HEAT_POWER_EXT: (&str, &str) = (derived::DEVICE, "heat_power_ext");
 
 /// An unknown stretch of the compressor's state at most this long (s) is a
 /// restart of the gateway, the state the same as on both sides
@@ -159,14 +160,36 @@ pub struct Electricity {
     pub total: Option<f64>,
     /// `total` by the heat pump's mode
     pub by_mode: ByMode,
-    /// kWh of heat: after the backup heater if it is metered, else after
-    /// the plate heat exchanger (the compressor's)
+    /// From the heat pump's sensors: after the backup heater if it is
+    /// metered, else after the plate heat exchanger (the compressor's)
+    #[serde(flatten)]
+    pub heat: HeatFigures,
+    /// From the external pair (`[heat]`), if it was recorded
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ext: Option<HeatFigures>,
+}
+
+/// The heat of a range and the COPs with the metered electricity
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeatFigures {
+    /// kWh, standby as 0
     pub heat: Option<f64>,
     pub heat_by_mode: ByMode,
     /// heat ÷ total, defrosts included
     pub cop: Option<f64>,
     /// Each defrost counted in the mode it interrupted
     pub cop_by_mode: CopByMode,
+}
+
+/// The compressor's runs (start, stop, end of the run-on) and the heats
+/// over them, as (t, kW) buckets
+#[derive(Debug, Default)]
+struct Spans {
+    tier: usize,
+    runs: Vec<(i64, Option<i64>, Option<i64>)>,
+    heat: Vec<(i64, f64)>,
+    heat_ext: Vec<(i64, f64)>,
 }
 
 /// kWh by the heat pump's mode. Every other mode is standby; unknown is
@@ -266,11 +289,14 @@ pub struct CompressorRun {
     /// The mode it ran in the longest: Heating, HotWater or Cooling
     pub mode: Option<String>,
     pub defrosts: u32,
-    /// kWh of heat, from start to end (so far)
+    /// kWh of heat, from start to end (so far): the heat pump's sensors
     pub heat: Option<f64>,
+    /// The same from the external pair, if it was recorded
+    pub heat_ext: Option<f64>,
     /// kWh the meters counted from start to end (so far)
     pub electricity: Option<f64>,
     pub cop: Option<f64>,
+    pub cop_ext: Option<f64>,
 }
 
 /// The statistics of a local day
@@ -745,7 +771,107 @@ impl Ctx<'_> {
         Ok(rows)
     }
 
-    /// The metered electricity in `from..to` and the heat, by mode
+    /// The heat pump's heat series: after the backup heater if it is
+    /// metered, else at the plate heat exchanger (the compressor's)
+    fn heat_series(&self) -> (&'static str, &'static str) {
+        if self
+            .meters
+            .iter()
+            .any(|m| m.measures.contains(&Part::BackupHeater))
+        {
+            HEAT_POWER
+        } else {
+            HEAT_POWER_PHX
+        }
+    }
+
+    /// (t, kW) of the buckets of a heat series starting in `from..to`
+    fn heat_buckets(
+        &self,
+        tier: usize,
+        (device, param): (&str, &str),
+        from: i64,
+        to: i64,
+    ) -> rusqlite::Result<Vec<(i64, f64)>> {
+        let factor = 10f64.powi(derived::by_name(param).map_or(0, |d| d.scale) as i32);
+        Ok(match self.series_id(device, param)? {
+            Some(id) => self
+                .buckets(tier, id, from, to)?
+                .iter()
+                .map(|b| (b.t, b.acc.avg() / factor))
+                .collect(),
+            None => Vec::new(),
+        })
+    }
+
+    /// The compressor's runs that started in `from..to` with the end of the
+    /// pump's run-on, and the heats over them: the heat pump's and, if it
+    /// was recorded, the external pair's. The run-on ends by the external
+    /// pair's heat if there is one: the heat pump's own may sit off by an
+    /// offset that ends it at once.
+    fn spans(&self, from: i64, to: i64) -> rusqlite::Result<Spans> {
+        let mut spans = Spans::default();
+        let Some(id) = self.series_id(COMPRESSOR.0, COMPRESSOR.1)? else {
+            return Ok(spans);
+        };
+        let to_now = to.min(self.now);
+        // a run-on may reach past `to`, and the run needs the off before it
+        let timeline =
+            self.timeline(id, from - 3600, (to_now + RUN_ON_MAX as i64).min(self.now))?;
+        let starts: Vec<(i64, Option<i64>)> = compressor_runs(&timeline, RESTART_BRIDGE)
+            .into_iter()
+            .filter(|(start, _)| (from..to_now).contains(start))
+            .collect();
+        let Some(first) = starts.first().map(|(s, _)| *s) else {
+            return Ok(spans);
+        };
+        spans.tier = if first >= self.now.saturating_sub(self.retention[0]) {
+            0
+        } else {
+            1
+        };
+        let len = TIERS[spans.tier];
+        spans.heat = self.heat_buckets(spans.tier, self.heat_series(), first - len, timeline.to)?;
+        spans.heat_ext = self.heat_buckets(spans.tier, HEAT_POWER_EXT, first - len, timeline.to)?;
+        let ending = if spans.heat_ext.is_empty() {
+            &spans.heat
+        } else {
+            &spans.heat_ext
+        };
+        for (i, (start, stop)) in starts.iter().enumerate() {
+            let next = starts.get(i + 1).map(|(s, _)| *s);
+            let end = stop.and_then(|stop| {
+                let limit = next.map_or(stop + RUN_ON_MAX as i64, |n| {
+                    n.min(stop + RUN_ON_MAX as i64)
+                });
+                let fallen = ending
+                    .iter()
+                    .find(|(t, kw)| *t >= stop && *kw <= RUN_ON_END_KW)
+                    .map(|(t, _)| *t);
+                match fallen {
+                    Some(t) if t < limit => Some(t),
+                    _ if limit <= self.now => Some(limit),
+                    _ => None,
+                }
+            });
+            spans.runs.push((*start, *stop, end));
+        }
+        Ok(spans)
+    }
+
+    /// The share of `t..t + len` the runs (start through run-on) cover
+    fn in_runs(runs: &[(i64, Option<i64>, Option<i64>)], now: i64, t: i64, len: i64) -> f64 {
+        let covered: i64 = runs
+            .iter()
+            .map(|(start, _, end)| (t + len).min(end.unwrap_or(now)) - t.max(*start))
+            .filter(|overlap| *overlap > 0)
+            .sum();
+        (covered as f64 / len as f64).min(1.0)
+    }
+
+    /// The metered electricity in `from..to` and the heat, by mode. Heat
+    /// outside the compressor's runs (start through run-on) counts 0 unless
+    /// the backup heater heats: the sensors' offset, not heat.
     fn electricity(&self, from: i64, to: i64) -> rusqlite::Result<Option<Electricity>> {
         if self.meters.is_empty() {
             return Ok(None);
@@ -776,30 +902,40 @@ impl Ctx<'_> {
             );
         }
 
-        // the heat, as kWh per bucket
-        let heat_series = if parts.contains(&Part::BackupHeater) {
-            HEAT_POWER
-        } else {
-            HEAT_POWER_PHX
-        };
         let tier = self.tier(from, to);
         let len = TIERS[tier];
-        let heat_scale = derived::by_name(heat_series.1).map_or(0, |d| d.scale);
-        let heat: Vec<(i64, i64, f64)> = match self.series_id(heat_series.0, heat_series.1)? {
+        let runs = self.spans(from - LOOKBACK, to)?.runs;
+        let backup_heater: Vec<i64> = match self.series_id(BACKUP_HEATER.0, BACKUP_HEATER.1)? {
             Some(id) => self
                 .buckets(tier, id, from, to)?
                 .iter()
-                .filter_map(|b| {
-                    energy(std::slice::from_ref(b), len, heat_scale).map(|e| (b.t, b.t + len, e))
-                })
+                .filter(|b| b.acc.max > 0)
+                .map(|b| b.t)
                 .collect(),
             None => Vec::new(),
         };
+        // the heat, as kWh per bucket, standby as 0
+        let heat_of = |series| -> rusqlite::Result<Vec<(i64, i64, f64)>> {
+            Ok(self
+                .heat_buckets(tier, series, from, to)?
+                .into_iter()
+                .map(|(t, kw)| {
+                    let share = if backup_heater.contains(&t) {
+                        1.0
+                    } else {
+                        Self::in_runs(&runs, self.now, t, len)
+                    };
+                    (t, t + len, kw * len as f64 / 3600.0 * share)
+                })
+                .collect())
+        };
+        let heat = heat_of(self.heat_series())?;
+        let heat_ext = heat_of(HEAT_POWER_EXT)?;
 
         // the modes over everything the steps cover, and what came before
         let earliest = steps.iter().map(|s| s.0).min().unwrap_or(from).min(from);
-        let runs = match self.series_id(MODE.0, MODE.1)? {
-            Some(id) => runs(&self.timeline(id, earliest - LOOKBACK, to_now)?),
+        let modes = match self.series_id(MODE.0, MODE.1)? {
+            Some(id) => runs_of(&self.timeline(id, earliest - LOOKBACK, to_now)?),
             None => Vec::new(),
         };
         let code = |code| self.enum_value(MODE.1, code);
@@ -824,91 +960,60 @@ impl Ctx<'_> {
 
         let mut electricity = ModeSums::default();
         for (a, b, kwh) in &steps {
-            spread(&runs, *a, *b, *kwh, |s, before, share| {
+            spread(&modes, *a, *b, *kwh, |s, before, share| {
                 electricity.add(bucket(s, before), share)
             });
         }
-        let mut heat_sums = ModeSums::default();
-        for (a, b, kwh) in &heat {
-            spread(&runs, *a, *b, *kwh, |s, before, share| {
-                heat_sums.add(bucket(s, before), share)
-            });
-        }
-
         let total = all_known.then(|| steps.iter().map(|s| s.2).sum::<f64>());
-        let heat_total = (!heat.is_empty()).then(|| heat.iter().map(|h| h.2).sum::<f64>());
-        let [h, w, c] =
-            [0, 1, 2].map(|i| cop(heat_sums.with_defrosts[i], electricity.with_defrosts[i]));
+        let figures = |heat: &[(i64, i64, f64)]| -> HeatFigures {
+            let mut sums = ModeSums::default();
+            for (a, b, kwh) in heat {
+                spread(&modes, *a, *b, *kwh, |s, before, share| {
+                    sums.add(bucket(s, before), share)
+                });
+            }
+            let heat_total = (!heat.is_empty()).then(|| heat.iter().map(|h| h.2).sum::<f64>());
+            let [h, w, c] =
+                [0, 1, 2].map(|i| cop(sums.with_defrosts[i], electricity.with_defrosts[i]));
+            HeatFigures {
+                heat: heat_total.map(round3),
+                heat_by_mode: sums.rounded(),
+                cop: match (heat_total, total) {
+                    (Some(heat), Some(total)) => cop(heat, total),
+                    _ => None,
+                },
+                cop_by_mode: CopByMode {
+                    heating: h,
+                    hot_water: w,
+                    cooling: c,
+                },
+            }
+        };
         Ok(Some(Electricity {
             parts,
             missing,
             total: total.map(round3),
             by_mode: electricity.rounded(),
-            heat: heat_total.map(round3),
-            heat_by_mode: heat_sums.rounded(),
-            cop: match (heat_total, total) {
-                (Some(heat), Some(total)) => cop(heat, total),
-                _ => None,
-            },
-            cop_by_mode: CopByMode {
-                heating: h,
-                hot_water: w,
-                cooling: c,
-            },
+            heat: figures(&heat),
+            ext: (!heat_ext.is_empty()).then(|| figures(&heat_ext)),
         }))
     }
 
     /// See [`History::runs`]
     fn runs(&self, from: i64, to: i64) -> rusqlite::Result<Vec<CompressorRun>> {
-        let Some(id) = self.series_id(COMPRESSOR.0, COMPRESSOR.1)? else {
+        let spans = self.spans(from, to)?;
+        let Some(&(first, ..)) = spans.runs.first() else {
             return Ok(Vec::new());
         };
-        let to_now = to.min(self.now);
-        // a run-on may reach past `to`, and the run needs the off before it
-        let timeline =
-            self.timeline(id, from - 3600, (to_now + RUN_ON_MAX as i64).min(self.now))?;
-        let starts: Vec<(i64, Option<i64>)> = compressor_runs(&timeline, RESTART_BRIDGE)
-            .into_iter()
-            .filter(|(start, _)| (from..to_now).contains(start))
-            .collect();
-        let Some(span_to) = starts.last().map(|_| timeline.to) else {
-            return Ok(Vec::new());
-        };
-        let span_from = starts[0].0;
-
-        // 1-minute buckets while they are kept
-        let tier = if span_from >= self.now.saturating_sub(self.retention[0]) {
-            0
-        } else {
-            1
-        };
-        let len = TIERS[tier];
-        let heat_series = if self
-            .meters
-            .iter()
-            .any(|m| m.measures.contains(&Part::BackupHeater))
-        {
-            HEAT_POWER
-        } else {
-            HEAT_POWER_PHX
-        };
-        let heat_scale = derived::by_name(heat_series.1).map_or(0, |d| d.scale) as i32;
-        // (t, kW)
-        let heat: Vec<(i64, f64)> = match self.series_id(heat_series.0, heat_series.1)? {
-            Some(id) => self
-                .buckets(tier, id, span_from - len, span_to)?
-                .iter()
-                .map(|b| (b.t, b.acc.avg() / 10f64.powi(heat_scale)))
-                .collect(),
-            None => Vec::new(),
-        };
+        let len = TIERS[spans.tier];
+        let span_to = self.now.min(to.min(self.now) + RUN_ON_MAX as i64);
         // (t, W) of each meter
         let mut power: Vec<Vec<(i64, f64)>> = Vec::new();
         for config in self.meters {
             power.push(
                 match self.series_id(&meter::series_device(&config.id), "power")? {
                     Some(id) => self
-                        .buckets(tier, id, span_from - len, span_to)?
+                        .buckets(spans.tier, id, first - len, span_to)?
                         .iter()
                         .map(|b| (b.t, b.acc.avg()))
                         .collect(),
@@ -917,7 +1022,7 @@ impl Ctx<'_> {
             );
         }
         let modes = match self.series_id(MODE.0, MODE.1)? {
-            Some(id) => runs(&self.timeline(id, span_from, span_to)?),
+            Some(id) => runs_of(&self.timeline(id, first, span_to)?),
             None => Vec::new(),
         };
         let code_of = |value: i64| -> Option<String> {
@@ -930,23 +1035,7 @@ impl Ctx<'_> {
         let defrost = self.enum_value(MODE.1, "Defrost");
 
         let mut out = Vec::new();
-        for (i, (start, stop)) in starts.iter().enumerate() {
-            let next = starts.get(i + 1).map(|(s, _)| *s);
-            // the run-on: until the heat falls, the limit or the next start
-            let end = stop.and_then(|stop| {
-                let limit = next.map_or(stop + RUN_ON_MAX as i64, |n| {
-                    n.min(stop + RUN_ON_MAX as i64)
-                });
-                let fallen = heat
-                    .iter()
-                    .find(|(t, kw)| *t >= stop && *kw <= RUN_ON_END_KW)
-                    .map(|(t, _)| *t);
-                match fallen {
-                    Some(t) if t < limit => Some(t),
-                    _ if limit <= self.now => Some(limit),
-                    _ => None,
-                }
-            });
+        for (start, stop, end) in &spans.runs {
             let until = end.unwrap_or(self.now);
             let integrate = |samples: &[(i64, f64)]| -> Option<f64> {
                 let (mut sum, mut covered) = (0.0, 0);
@@ -960,7 +1049,8 @@ impl Ctx<'_> {
                 (until > *start && covered as f64 >= RUN_COVERAGE * (until - start) as f64)
                     .then(|| sum / 3600.0)
             };
-            let heat_kwh = integrate(&heat);
+            let heat = integrate(&spans.heat);
+            let heat_ext = integrate(&spans.heat_ext);
             let electricity = power
                 .iter()
                 .map(|p| integrate(p).map(|wh| wh / 1000.0))
@@ -985,18 +1075,21 @@ impl Ctx<'_> {
                 .max_by_key(|(_, seconds)| **seconds)
                 .and_then(|(value, _)| code_of(*value))
                 .filter(|code| ["Heating", "HotWater", "Cooling"].contains(&code.as_str()));
+            let run_cop = |heat: Option<f64>| match (heat, electricity) {
+                (Some(h), Some(e)) if e > 0.0 => Some((h / e * 100.0).round() / 100.0),
+                _ => None,
+            };
             out.push(CompressorRun {
                 start: *start,
                 stop: *stop,
-                end,
+                end: *end,
                 mode,
                 defrosts,
-                heat: heat_kwh.map(round3),
+                heat: heat.map(round3),
+                heat_ext: heat_ext.map(round3),
                 electricity: electricity.map(round3),
-                cop: match (heat_kwh, electricity) {
-                    (Some(h), Some(e)) if e > 0.0 => Some((h / e * 100.0).round() / 100.0),
-                    _ => None,
-                },
+                cop: run_cop(heat),
+                cop_ext: run_cop(heat_ext),
             });
         }
         Ok(out)
@@ -1195,6 +1288,7 @@ mod tests {
         let mode = db.series_id("hg1", "mode").unwrap();
         let counter = db.series_id("meter_outdoor", "energy").unwrap();
         let heat = db.series_id(derived::DEVICE, "heat_power_phx").unwrap();
+        let compressor = db.series_id("outdoor", "status_compressor").unwrap();
         let (heating, defrost, hot_water, no_request) = (Some(1), Some(3), Some(4), Some(0));
         let bucket = |t, raw| Bucket {
             t,
@@ -1204,6 +1298,10 @@ mod tests {
         let pending = Pending {
             states: vec![
                 (T0 - 60, mode, heating),
+                // one run, through the defrost and the hot water
+                (T0 - 60, compressor, Some(0)),
+                (T0, compressor, Some(1)),
+                (T0 + 2400, compressor, Some(0)),
                 (T0 + 600, mode, defrost),
                 (T0 + 900, mode, heating),
                 (T0 + 1800, mode, hot_water),
@@ -1226,6 +1324,8 @@ mod tests {
                     bucket(T0, 6000),
                     bucket(T0 + 600, -1200),
                     bucket(T0 + 1800, 3000),
+                    // standby, long after the run-on: the sensors' offset
+                    bucket(T0 + 5000, -3000),
                 ],
                 vec![],
                 vec![],
@@ -1268,12 +1368,14 @@ mod tests {
                 unknown: 0.02,
             }
         );
-        assert_eq!(e.heat, Some(0.13));
-        assert_eq!(e.heat_by_mode.defrost, -0.02);
-        assert_eq!(e.cop, Some(0.13));
+        assert_eq!(e.heat.heat, Some(0.13));
+        assert_eq!(e.heat.heat_by_mode.defrost, -0.02);
+        assert_eq!(e.heat.heat_by_mode.standby, 0.0);
+        assert_eq!(e.heat.cop, Some(0.13));
+        assert!(e.ext.is_none());
         // the defrost counts toward the heating it interrupted
         assert_eq!(
-            e.cop_by_mode,
+            e.heat.cop_by_mode,
             CopByMode {
                 heating: Some(0.11),
                 hot_water: None,
@@ -1293,6 +1395,7 @@ mod tests {
         let mode = db.series_id("hg1", "mode").unwrap();
         let heat = db.series_id(derived::DEVICE, "heat_power_phx").unwrap();
         let power = db.series_id("meter_outdoor", "power").unwrap();
+        let heat_ext = db.series_id(derived::DEVICE, "heat_power_ext").unwrap();
         let (heating, defrost) = (Some(1), Some(3));
         let factor = 10f64.powi(derived::by_name("heat_power_phx").unwrap().scale as i32);
         let minute = |series, t: i64, value: f64| Bucket {
@@ -1306,8 +1409,11 @@ mod tests {
             // 3 kW while it runs, 1 kW in the run-on
             samples.push(minute(heat, t, if m < 10 { 3.0 } else { 1.0 } * factor));
             samples.push(minute(power, t, if m < 10 { 1000.0 } else { 30.0 }));
+            // the external pair: 4 kW, then 1 kW
+            samples.push(minute(heat_ext, t, if m < 10 { 4.0 } else { 1.0 } * factor));
         }
         samples.push(minute(heat, T0 + 720, 0.0));
+        samples.push(minute(heat_ext, T0 + 720, 0.0));
         let pending = Pending {
             states: vec![
                 (T0 - 60, compressor, Some(0)),
@@ -1352,8 +1458,10 @@ mod tests {
                 mode: Some("Heating".into()),
                 defrosts: 1,
                 heat: Some(0.533),
+                heat_ext: Some(0.7),
                 electricity: Some(0.168),
                 cop: Some(3.18),
+                cop_ext: Some(4.17),
             }
         );
         assert_eq!(runs[1].start, T0 + 3600);

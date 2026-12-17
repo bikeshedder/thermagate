@@ -286,8 +286,10 @@ pub fn series_device(id: &str) -> String {
 /// The meters, read by [`run`]
 pub struct Meters {
     pub meters: Vec<Meter>,
-    /// The live COPs
+    /// The live COPs from the heat pump's heat
     pub cop: LiveCop,
+    /// The live COPs from the external pair's heat (`[heat]`)
+    pub cop_ext: LiveCop,
     started: Instant,
 }
 
@@ -308,6 +310,7 @@ impl Meters {
                 })
                 .collect(),
             cop: LiveCop::default(),
+            cop_ext: LiveCop::default(),
             started: Instant::now(),
         }
     }
@@ -601,6 +604,7 @@ pub async fn run(client: Client, meters: Arc<Mutex<Meters>>, sink: impl Sink) {
             let values = meters.values();
             let now = meters.now();
             meters.cop.power(values[0].1, now);
+            meters.cop_ext.power(values[0].1, now);
             values
         };
         if values != last {

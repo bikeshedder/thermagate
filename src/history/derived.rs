@@ -181,8 +181,36 @@ pub static HEAT_POWER_EXT: Derived = Derived {
 /// The values from the external pair
 pub static EXT: [&Derived; 2] = [&DELTA_T_EXT, &HEAT_POWER_EXT];
 
+/// The COP now from the external pair's heat
+pub static COP_EXT: Derived = Derived {
+    name: "cop_ext",
+    label: ("COP (own sensors)", "COP (eigene Sensoren)"),
+    unit: None,
+    scale: 2,
+    inputs: &[],
+    formula: |_| f64::NAN,
+    condition: None,
+};
+
+/// The COP of the run from the external pair's heat
+pub static COP_RUN_EXT: Derived = Derived {
+    name: "cop_run_ext",
+    label: (
+        "COP of the run (own sensors)",
+        "COP des Laufs (eigene Sensoren)",
+    ),
+    unit: None,
+    scale: 2,
+    inputs: &[],
+    formula: |_| f64::NAN,
+    condition: None,
+};
+
 /// The COPs from the meters
 pub static COPS: [&Derived; 2] = [&COP, &COP_RUN];
+
+/// The COPs from the meters and the external pair
+pub static COPS_EXT: [&Derived; 2] = [&COP_EXT, &COP_RUN_EXT];
 
 /// The derived series called `name`
 pub fn by_name(name: &str) -> Option<&'static Derived> {
@@ -190,6 +218,7 @@ pub fn by_name(name: &str) -> Option<&'static Derived> {
         .iter()
         .chain(COPS)
         .chain(EXT)
+        .chain(COPS_EXT)
         .find(|d| d.name == name)
 }
 

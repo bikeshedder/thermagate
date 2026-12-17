@@ -770,18 +770,29 @@ impl Params {
         let Some(meters) = &self.meters else {
             return;
         };
-        let cops = {
+        let (cops, now_def, run_def) = {
             let mut meters = meters.lock().await;
-            if def.name != meters.heat_series() {
+            let now = meters.now();
+            if def.name == meters.heat_series() {
+                (
+                    meters.cop.heat(value, now),
+                    &derived::COP,
+                    &derived::COP_RUN,
+                )
+            } else if std::ptr::eq(def, &derived::HEAT_POWER_EXT) {
+                (
+                    meters.cop_ext.heat(value, now),
+                    &derived::COP_EXT,
+                    &derived::COP_RUN_EXT,
+                )
+            } else {
                 return;
             }
-            let now = meters.now();
-            meters.cop.heat(value, now)
         };
         for (def, cop, record) in [
-            (&derived::COP, cops.now, true),
+            (now_def, cops.now, true),
             // the last run's only shows: a run is recorded while it lasts
-            (&derived::COP_RUN, cops.run, cops.running),
+            (run_def, cops.run, cops.running),
         ] {
             if let Some(cop) = cop.filter(|_| record) {
                 self.recorder.derived(def, t, cop);
@@ -858,8 +869,14 @@ impl Params {
         let mut meters = meters.lock().await;
         let now = meters.now();
         match state {
-            Ok(on) => meters.cop.compressor(on, now),
-            Err(defrost) => meters.cop.mode(defrost, now),
+            Ok(on) => {
+                meters.cop.compressor(on, now);
+                meters.cop_ext.compressor(on, now);
+            }
+            Err(defrost) => {
+                meters.cop.mode(defrost, now);
+                meters.cop_ext.mode(defrost, now);
+            }
         }
     }
 

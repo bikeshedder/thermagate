@@ -85,7 +85,11 @@ history: see "Upgrading from thermagate 0.2" in the README.
 - External temperature sensors over MQTT (`[[sensor]]`): live under the
   device `sensor`, recorded, with an offset per sensor.
 - A second heat output from an external feed/return pair (`[heat]`):
-  `delta_t_ext` and `heat_power_ext`, next to the heat pump's own.
+  `delta_t_ext` and `heat_power_ext`, next to the heat pump's own. With a
+  meter its own COPs: `cop_ext`, `cop_run_ext`, `ext` in the summaries'
+  `electricity`, `heatExt`/`copExt` per run.
+- Heat outside the compressor's runs counts 0 in the summaries and runs,
+  unless the backup heater heats.
 - The compressor's runs (`/api/v1/history/runs`, and a card on the
   dashboard): each from its start through the pump's run-on, with mode,
   defrosts, heat and, with a meter, electricity and COP. A gateway restart
