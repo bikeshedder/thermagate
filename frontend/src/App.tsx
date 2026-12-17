@@ -145,8 +145,10 @@ function Nav(props: { current: string | undefined; pathname: string; collapsed?:
       embedded={props.embedded}
       header={<BrandMark logo={ThermometerIcon} label="Thermagate" href="/" />}
     >
+      <SidebarSection>
+        <SidebarItem label={t("dashboard.title")} icon={GaugeIcon} href="/" active={props.pathname === "/"} onClick={navigated} />
+      </SidebarSection>
       <SidebarSection title={t("app.nav.heatPump")}>
-        <SidebarItem label={t("app.nav.overview")} icon={GaugeIcon} href="/" active={props.pathname === "/"} onClick={navigated} />
         <SidebarItem label={t("app.nav.pages")} icon={LayoutGridIcon} href="/pages" active={props.current === ""} onClick={navigated} />
         <Loading fallback={<Skeleton lines={6} />}>
           <SectionPages root="" current={props.current} onNavigate={navigated} />
