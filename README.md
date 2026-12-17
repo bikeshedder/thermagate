@@ -150,6 +150,14 @@ Their live values show under the device `sensor` (`sensor/<id>`, the offset appl
 
 **Calibrating:** clip two sensors onto the same pipe for a while; the difference they show is their offset. Put it as `offset` on one of them.
 
+**A second heat output:** a feed/return pair of them, named in `[heat]`, gives `derived/delta_t_ext` and `derived/heat_power_ext` (the RoCon's volume flow × their difference), recorded and in Home Assistant, next to the heat pump's own `heat_power_phx`. Comparing the two shows a sensor that is off.
+
+```toml
+[heat]
+feed = "hp_feed"
+return = "hp_return"
+```
+
 ## Home Assistant
 
 thermagate announces itself and every CAN device with published params as Home Assistant devices (MQTT device discovery). It is configured in `[home_assistant]`; every key is optional:

@@ -30,7 +30,7 @@ use crate::{
     can::{device::Device, driver::BusState},
     catalog::param::{Param, ParamType},
     config::{Config, Language},
-    history::derived::{COPS, DERIVED, Derived},
+    history::derived::{COPS, DERIVED, Derived, EXT},
     model::{unit::Unit, value::Value},
 };
 
@@ -91,6 +91,8 @@ pub struct Publisher {
     language: Language,
     /// A meter is configured: the live COPs are published
     metered: bool,
+    /// `[heat]` is configured: the external pair's values are published
+    ext_heat: bool,
 }
 
 impl Publisher {
@@ -136,6 +138,7 @@ impl Publisher {
                 name: config.device.name.clone(),
                 language: config.language,
                 metered: !config.meter.is_empty(),
+                ext_heat: config.heat.is_some(),
             },
             commands,
         ))
@@ -169,6 +172,7 @@ impl Publisher {
             DERIVED
                 .iter()
                 .chain(COPS.into_iter().filter(|_| self.metered))
+                .chain(EXT.into_iter().filter(|_| self.ext_heat))
                 .map(|def| (def.name, add_derived(&mut child, def, self.language)))
                 .collect()
         } else {

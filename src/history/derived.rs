@@ -41,7 +41,12 @@ fn difference(v: &[f64]) -> f64 {
 
 /// kW from l/h and the supply and return temperatures
 fn heat_power(v: &[f64]) -> f64 {
-    v[0] * (v[1] - v[2]) * WATER_WH_PER_L_K / 1000.0
+    heat_kw(v[0], v[1], v[2])
+}
+
+/// kW from the flow (l/h) and the feed and return temperatures
+pub fn heat_kw(flow: f64, feed: f64, return_: f64) -> f64 {
+    flow * (feed - return_) * WATER_WH_PER_L_K / 1000.0
 }
 
 fn positive(v: f64) -> bool {
@@ -147,12 +152,45 @@ pub static COP_RUN: Derived = Derived {
     condition: None,
 };
 
+/// The external pair's feed − return (`[heat]`): not paired from params,
+/// worked out in the gateway from the sensors
+pub static DELTA_T_EXT: Derived = Derived {
+    name: "delta_t_ext",
+    label: ("Delta T (own sensors)", "Spreizung (eigene Sensoren)"),
+    unit: Some(Unit::Kelvin),
+    scale: 2,
+    inputs: &[],
+    formula: |_| f64::NAN,
+    condition: None,
+};
+
+/// The heat output from the RoCon's volume flow and the external pair
+pub static HEAT_POWER_EXT: Derived = Derived {
+    name: "heat_power_ext",
+    label: (
+        "Heat output (own sensors)",
+        "Heizleistung (eigene Sensoren)",
+    ),
+    unit: Some(Unit::KiloWatt),
+    scale: 3,
+    inputs: &[],
+    formula: |_| f64::NAN,
+    condition: None,
+};
+
+/// The values from the external pair
+pub static EXT: [&Derived; 2] = [&DELTA_T_EXT, &HEAT_POWER_EXT];
+
 /// The COPs from the meters
 pub static COPS: [&Derived; 2] = [&COP, &COP_RUN];
 
 /// The derived series called `name`
 pub fn by_name(name: &str) -> Option<&'static Derived> {
-    DERIVED.iter().chain(COPS).find(|d| d.name == name)
+    DERIVED
+        .iter()
+        .chain(COPS)
+        .chain(EXT)
+        .find(|d| d.name == name)
 }
 
 /// A param of a device: (device, param ID)
@@ -294,6 +332,18 @@ pub fn raw(def: &Derived, value: f64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heat_from_the_external_pair() {
+        // 935 l/h over 3.27 K: about 3.56 kW
+        let kw = heat_kw(935.0, 34.75, 31.48);
+        assert!((kw - 3.556).abs() < 0.01, "{kw}");
+        assert_eq!(
+            by_name("heat_power_ext").map(|d| d.unit),
+            Some(Some(Unit::KiloWatt))
+        );
+        assert!(by_name("delta_t_ext").is_some());
+    }
 
     struct Ids {
         feed: (Device, u16),

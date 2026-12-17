@@ -34,7 +34,7 @@ use crate::{
     model::value::Value,
     mqtt::{self, Publisher},
     selection::{self, Tier},
-    sensor::{self, Sensors},
+    sensor::{self, HeatConfig, Sensors},
     web::{self, ParamInfo, ParamUpdate, run_server},
 };
 
@@ -144,7 +144,21 @@ pub struct Params {
     meters: Option<Arc<tokio::sync::Mutex<Meters>>>,
     /// The external sensors, if there are any
     sensors: Option<Arc<tokio::sync::Mutex<Sensors>>>,
+    /// `[heat]`: the external pair and the latest volume flow
+    ext_heat: Option<Arc<tokio::sync::Mutex<ExtHeat>>>,
 }
+
+/// What the external pair's heat is worked out from, next to the sensors
+struct ExtHeat {
+    config: HeatConfig,
+    /// l/h, and when it came
+    flow: Option<(f64, Instant)>,
+    /// The heat was known last time: unknown is published once
+    known: bool,
+}
+
+/// The volume flow is unknown after this long without a value
+const FLOW_STALE: Duration = Duration::from_secs(120);
 
 impl Params {
     /// Reads params on demand (a page of the web UI): those whose value is
@@ -333,6 +347,13 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         meters,
         sensors: (!config.sensor.is_empty())
             .then(|| Arc::new(tokio::sync::Mutex::new(Sensors::new(&config.sensor)))),
+        ext_heat: config.heat.clone().map(|config| {
+            Arc::new(tokio::sync::Mutex::new(ExtHeat {
+                config,
+                flow: None,
+                known: false,
+            }))
+        }),
     };
     info!(
         "Publishing to the MQTT broker at {}:{}",
@@ -341,6 +362,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     let (publisher, commands) = Publisher::start(&config, can.watch_state()).await?;
     let publisher = Arc::new(publisher);
     let meter_client = publisher.client();
+    let publisher_for_sensors = publisher.clone();
     let (queries_tx, queries_rx) = mpsc::unbounded_channel();
     tokio::spawn(recv_params(
         params.clone(),
@@ -387,7 +409,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         tokio::spawn(meter::run(meter_client.clone(), meters.clone(), sink));
     }
     if let Some(sensors) = &params.sensors {
-        let sink = SensorSink(params.clone());
+        let sink = SensorSink(params.clone(), publisher_for_sensors.clone());
         tokio::spawn(sensor::run(meter_client.clone(), sensors.clone(), sink));
     }
     if history.is_some() {
@@ -769,6 +791,58 @@ impl Params {
         }
     }
 
+    /// The RoCon's volume flow came (l/h): the external pair's heat goes on
+    /// from it
+    async fn flow(&self, liters_per_hour: f64, publisher: &Publisher) {
+        let Some(ext) = &self.ext_heat else {
+            return;
+        };
+        ext.lock().await.flow = Some((liters_per_hour, Instant::now()));
+        self.ext_heat(publisher).await;
+    }
+
+    /// The external pair's delta T and heat, from its sensors and the
+    /// RoCon's volume flow; unknown while one of them is
+    async fn ext_heat(&self, publisher: &Publisher) {
+        let (Some(ext), Some(sensors)) = (&self.ext_heat, &self.sensors) else {
+            return;
+        };
+        let (flow, feed, return_, was_known) = {
+            let ext = ext.lock().await;
+            let sensors = sensors.lock().await;
+            (
+                ext.flow
+                    .filter(|(_, at)| at.elapsed() <= FLOW_STALE)
+                    .map(|(flow, _)| flow),
+                sensors.value(&ext.config.feed),
+                sensors.value(&ext.config.return_),
+                ext.known,
+            )
+        };
+        let t = history::unix_now();
+        let delta = feed.zip(return_).map(|(feed, return_)| feed - return_);
+        let heat = flow
+            .zip(feed.zip(return_))
+            .map(|(flow, (feed, return_))| derived::heat_kw(flow, feed, return_));
+        ext.lock().await.known = heat.is_some();
+        if heat.is_none() && !was_known {
+            return;
+        }
+        for (def, value) in [
+            (&derived::DELTA_T_EXT, delta),
+            (&derived::HEAT_POWER_EXT, heat),
+        ] {
+            match value {
+                Some(value) => self.derived(def, t, value, publisher).await,
+                None => {
+                    publisher.publish_derived(def.name, None);
+                    self.pseudo(derived::DEVICE, def.name, None, def.scale)
+                        .await;
+                }
+            }
+        }
+    }
+
     /// A value the live COPs depend on came: the compressor's or the mode
     async fn cop_condition(&self, device: Device, param: &CatalogParam, value: Option<&Value>) {
         let Some(meters) = &self.meters else {
@@ -815,13 +889,23 @@ impl Params {
 
 /// The sensors' live values go to the device "sensor", their readings to
 /// the history
-struct SensorSink(Params);
+struct SensorSink(Params, Arc<Publisher>);
 
 impl sensor::Sink for SensorSink {
     async fn update(&self, id: &str, value: Option<f64>) {
         self.0
             .pseudo(sensor::DEVICE, id, value, sensor::SCALE)
             .await;
+        let pair = match &self.0.ext_heat {
+            Some(ext) => {
+                let ext = ext.lock().await;
+                id == ext.config.feed || id == ext.config.return_
+            }
+            None => false,
+        };
+        if pair {
+            self.0.ext_heat(&self.1).await;
+        }
     }
 
     fn record(&self, id: &str, value: f64) {
@@ -925,6 +1009,9 @@ async fn recv_params(
                     {
                         params.derived(def, t, value, &publisher).await;
                     }
+                    if message.sender == Device::HG1 && param.name.as_str() == "volume_flow" {
+                        params.flow(value, &publisher).await;
+                    }
                 }
             }
             // someone else changed a value: read what the device took
@@ -1019,6 +1106,7 @@ mod tests {
             recorder: Recorder::disabled(),
             meters: None,
             sensors: None,
+            ext_heat: None,
         };
         (params, reads_rx, writes_rx)
     }
