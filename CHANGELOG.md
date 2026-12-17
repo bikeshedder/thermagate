@@ -90,6 +90,9 @@ history: see "Upgrading from thermagate 0.2" in the README.
   `electricity`, `heatExt`/`copExt` per run.
 - Heat outside the compressor's runs counts 0 in the summaries and runs,
   unless the backup heater heats.
+- A standby check (`/api/v1/history/standby`): with the pump running and
+  nothing heating, the mean delta T of the heat pump's sensors and of the
+  external pair – their offsets.
 - The compressor's runs (`/api/v1/history/runs`, and a card on the
   dashboard): each from its start through the pump's run-on, with mode,
   defrosts, heat and, with a meter, electricity and COP. A gateway restart

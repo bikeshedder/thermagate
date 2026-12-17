@@ -52,6 +52,16 @@ const HEAT_POWER: (&str, &str) = (derived::DEVICE, "heat_power");
 const HEAT_POWER_PHX: (&str, &str) = (derived::DEVICE, "heat_power_phx");
 const DELTA_T: (&str, &str) = (derived::DEVICE, "delta_t");
 const HEAT_POWER_EXT: (&str, &str) = (derived::DEVICE, "heat_power_ext");
+const DELTA_T_EXT: (&str, &str) = (derived::DEVICE, "delta_t_ext");
+const VOLUME_FLOW: (&str, &str) = ("hg1", "volume_flow");
+const FEED_PHX: (&str, &str) = ("hg1", "feed_temp_phx");
+const RETURN: (&str, &str) = ("hg1", "return_flow_temp");
+
+/// A standby period counts from this long (s) …
+const STANDBY_MIN: i64 = 600;
+
+/// … with the pump moving at least this (l/h)
+const STANDBY_MIN_FLOW: f64 = 100.0;
 
 /// An unknown stretch of the compressor's state at most this long (s) is a
 /// restart of the gateway, the state the same as on both sides
@@ -274,6 +284,21 @@ fn round3(v: f64) -> f64 {
 /// heat ÷ electricity, with enough electricity
 fn cop(heat: f64, electricity: f64) -> Option<f64> {
     (electricity >= MIN_COP_KWH).then(|| (heat / electricity * 100.0).round() / 100.0)
+}
+
+/// A stretch with the pump running and nothing heating: the true delta T
+/// is about 0, so what the sensors show is their offset
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StandbyPeriod {
+    pub from: i64,
+    pub to: i64,
+    /// l/h, mean
+    pub flow: f64,
+    /// The heat pump's t-V − t-R (`feed_temp_phx` − `return_flow_temp`), mean
+    pub delta_t: Option<f64>,
+    /// The external pair's (`delta_t_ext`), mean
+    pub delta_t_ext: Option<f64>,
 }
 
 /// A run of the compressor with the pump's run-on after it
@@ -535,6 +560,11 @@ impl History {
     /// The compressor's runs that started in `from..to`, oldest first
     pub async fn runs(&self, from: i64, to: i64) -> Result<Vec<CompressorRun>, HistoryError> {
         self.with(move |ctx, _| ctx.runs(from, to)).await
+    }
+
+    /// The standby periods in `from..to`, see [`StandbyPeriod`]
+    pub async fn standby(&self, from: i64, to: i64) -> Result<Vec<StandbyPeriod>, HistoryError> {
+        self.with(move |ctx, _| ctx.standby(from, to)).await
     }
 
     /// The heat pump's monthly statistics
@@ -1095,6 +1125,99 @@ impl Ctx<'_> {
         Ok(out)
     }
 
+    /// See [`History::standby`]
+    fn standby(&self, from: i64, to: i64) -> rusqlite::Result<Vec<StandbyPeriod>> {
+        let Some(id) = self.series_id(COMPRESSOR.0, COMPRESSOR.1)? else {
+            return Ok(Vec::new());
+        };
+        let to_now = to.min(self.now);
+        // off, the run-on over: after a stop, or a start of thermagate
+        // (when it stopped isn't known), RUN_ON_MAX later
+        let off: Vec<(i64, i64)> = runs_of(&self.timeline(id, from - 3600, to_now)?)
+            .into_iter()
+            .filter(|(_, _, state, _)| *state == Some(0))
+            .map(|(a, b, _, _)| ((a + RUN_ON_MAX as i64).max(from), b.min(to_now)))
+            .filter(|(a, b)| b > a)
+            .collect();
+        let Some(first) = off.first().map(|(a, _)| *a) else {
+            return Ok(Vec::new());
+        };
+        let tier = if first >= self.now.saturating_sub(self.retention[0]) {
+            0
+        } else {
+            1
+        };
+        let len = TIERS[tier];
+        let minutes = |(device, param): (&str, &str)| -> rusqlite::Result<BTreeMap<i64, f64>> {
+            let scale = if device == derived::DEVICE {
+                derived::by_name(param).map_or(0, |d| d.scale)
+            } else {
+                self.param(param).map_or(0, scale)
+            };
+            let factor = 10f64.powi(scale as i32);
+            Ok(match self.series_id(device, param)? {
+                Some(id) => self
+                    .buckets(tier, id, first, to_now)?
+                    .iter()
+                    .map(|b| (b.t, b.acc.avg() / factor))
+                    .collect(),
+                None => BTreeMap::new(),
+            })
+        };
+        let flow = minutes(VOLUME_FLOW)?;
+        let feed = minutes(FEED_PHX)?;
+        let return_ = minutes(RETURN)?;
+        let backup_heater = minutes(BACKUP_HEATER)?;
+        let delta_ext = minutes(DELTA_T_EXT)?;
+
+        let mut periods = Vec::new();
+        for (a, b) in off {
+            // the steady stretches: the pump runs, the backup heater doesn't
+            let mut stretch: Vec<i64> = Vec::new();
+            let mut flush = |stretch: &mut Vec<i64>| {
+                if let (Some(&start), Some(&last)) = (stretch.first(), stretch.last())
+                    && last + len - start >= STANDBY_MIN
+                {
+                    let mean = |values: &BTreeMap<i64, f64>| -> Option<f64> {
+                        let found: Vec<f64> = stretch
+                            .iter()
+                            .filter_map(|t| values.get(t))
+                            .copied()
+                            .collect();
+                        (found.len() as f64 >= RUN_COVERAGE * stretch.len() as f64)
+                            .then(|| found.iter().sum::<f64>() / found.len() as f64)
+                    };
+                    let delta: BTreeMap<i64, f64> = stretch
+                        .iter()
+                        .filter_map(|t| Some((*t, feed.get(t)? - return_.get(t)?)))
+                        .collect();
+                    periods.push(StandbyPeriod {
+                        from: start,
+                        to: last + len,
+                        flow: mean(&flow).map_or(0.0, |f| f.round()),
+                        delta_t: mean(&delta).map(|d| (d * 100.0).round() / 100.0),
+                        delta_t_ext: mean(&delta_ext).map(|d| (d * 100.0).round() / 100.0),
+                    });
+                }
+                stretch.clear();
+            };
+            for (t, liters) in flow.range(a..b - len + 1) {
+                let steady = *liters >= STANDBY_MIN_FLOW
+                    && backup_heater.get(t).is_none_or(|buh| *buh <= 0.0)
+                    && stretch.last().is_none_or(|last| t - last <= len);
+                if !steady {
+                    flush(&mut stretch);
+                }
+                if *liters >= STANDBY_MIN_FLOW && backup_heater.get(t).is_none_or(|buh| *buh <= 0.0)
+                {
+                    stretch.push(*t);
+                }
+            }
+            flush(&mut stretch);
+        }
+        Ok(periods)
+    }
+
     /// The value of the enum code `code` of `param`
     fn enum_value(&self, param: &str, code: &str) -> Option<i64> {
         match &self.catalog.param_by_name(param)?.r#type {
@@ -1466,6 +1589,86 @@ mod tests {
         );
         assert_eq!(runs[1].start, T0 + 3600);
         assert_eq!((runs[1].stop, runs[1].end, runs[1].cop), (None, None, None));
+    }
+
+    #[test]
+    fn standby_periods() {
+        let mut db = Db::open_in_memory().unwrap();
+        let catalog = Catalog::load().unwrap();
+        let compressor = db.series_id("outdoor", "status_compressor").unwrap();
+        let raw = |series: i64, param: &str, value: f64, t: i64| {
+            let factor = if param == "delta_t_ext" {
+                100.0
+            } else {
+                10f64.powi(scale(catalog.param_by_name(param).unwrap()) as i32)
+            };
+            Bucket {
+                t,
+                series,
+                acc: Acc::new((value * factor).round() as i64),
+            }
+        };
+        let [flow, feed, return_, buh] = [
+            "volume_flow",
+            "feed_temp_phx",
+            "return_flow_temp",
+            "buh_current_output",
+        ]
+        .map(|p| db.series_id("hg1", p).unwrap());
+        let ext = db.series_id(derived::DEVICE, "delta_t_ext").unwrap();
+        let mut samples = Vec::new();
+        // stopped at T0: the run-on lasts until T0 + 900 at the latest
+        for m in 0..60 {
+            let t = T0 + m * 60;
+            let pump = if m == 40 { 0.0 } else { 1960.0 };
+            samples.push(raw(flow, "volume_flow", pump, t));
+            samples.push(raw(feed, "feed_temp_phx", 30.3, t));
+            samples.push(raw(return_, "return_flow_temp", 31.5, t));
+            samples.push(raw(ext, "delta_t_ext", -0.1, t));
+            samples.push(raw(
+                buh,
+                "buh_current_output",
+                if m >= 55 { 3.0 } else { 0.0 },
+                t,
+            ));
+        }
+        let pending = Pending {
+            states: vec![(T0 - 1800, compressor, Some(1)), (T0, compressor, Some(0))],
+            samples: [samples, vec![], vec![]],
+            ..Default::default()
+        };
+        db.flush(&pending, T0).unwrap();
+        let buffer = Buffer::default();
+        let ctx = Ctx {
+            conn: db.conn(),
+            buffer: &buffer,
+            catalog: &catalog,
+            retention: [14 * 86400, 365 * 86400, i64::MAX],
+            meters: &[],
+            now: T0 + 3600,
+        };
+        let periods = ctx.standby(T0 - 3600, T0 + 3600).unwrap();
+        // 15..40 min, then 41..55 min: the pump stopped at 40, the backup
+        // heater heats from 55
+        assert_eq!(
+            periods,
+            vec![
+                StandbyPeriod {
+                    from: T0 + 900,
+                    to: T0 + 2400,
+                    flow: 1960.0,
+                    delta_t: Some(-1.2),
+                    delta_t_ext: Some(-0.1),
+                },
+                StandbyPeriod {
+                    from: T0 + 2460,
+                    to: T0 + 3300,
+                    flow: 1960.0,
+                    delta_t: Some(-1.2),
+                    delta_t_ext: Some(-0.1),
+                },
+            ]
+        );
     }
 
     #[test]
