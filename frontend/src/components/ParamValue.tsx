@@ -10,6 +10,8 @@ import type { ParamValue as ParamValueType, Time, Value } from "../schema";
 const UNIT = {
   C: "units.celsius",
   K: "units.kelvin",
+  W: "units.watt",
+  Wh: "units.wattHour",
   kW: "units.kilowatt",
   kWh: "units.kilowattHour",
   "l/h": "units.litresPerHour",

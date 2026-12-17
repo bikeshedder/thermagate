@@ -1,14 +1,21 @@
 import { Callout, Card, Grid, Skeleton, Stat, Text, useLocale, useDevice } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
-import { Droplet as DropletIcon, Flame as FlameIcon, Gauge as GaugeIcon, Power as PowerIcon, Snowflake as SnowflakeIcon, Sun as SunIcon, Zap as ZapIcon } from "lucide";
+import { Droplet as DropletIcon, Flame as FlameIcon, Gauge as GaugeIcon, Plug as PlugIcon, Power as PowerIcon, Snowflake as SnowflakeIcon, Sun as SunIcon, Zap as ZapIcon } from "lucide";
 import { Loading, Show, createMemo } from "solid-js";
 import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
 import { useLive, useNow } from "./live";
-import { DAY, type Summary, fetchSummary } from "./stats";
+import { DAY, type Part, type Summary, fetchSummary } from "./stats";
 
 /** Below this much electrical energy (whole kWh) a COP from the counters says too little */
 const MIN_COP_KWH = 5;
+
+/** The message naming each metered part */
+const PART = {
+  outdoor_unit: "dashboard.parts.outdoor_unit",
+  indoor_unit: "dashboard.parts.indoor_unit",
+  backup_heater: "dashboard.parts.backup_heater",
+} as const satisfies Record<Part, string>;
 
 const TONE = { Heating: "warning", HotWater: "info", Defrost: "info", Cooling: "info" } as const;
 const ICON = { Heating: FlameIcon, HotWater: DropletIcon, Defrost: SnowflakeIcon, Cooling: SnowflakeIcon };
@@ -46,7 +53,21 @@ export function StatusCard(): JSX.Element {
       : t("dashboard.status.compressorOn");
   };
 
-  const cop = (s: Summary | null) => (s?.cop != null && (s.counters.energy_electrical ?? 0) >= MIN_COP_KWH ? n(s.cop) : "–");
+  /** A meter is configured: its values come under the device "meter" */
+  const metered = () => live.entry("meter", "power") !== undefined;
+  const copNow = () => (compressor() ? live.number("derived", "cop") : undefined);
+  /** The meter's COP, or without a meter the counters' with enough kWh */
+  const cop = (s: Summary | null) => {
+    if (metered()) return s?.electricity?.cop != null ? n(s.electricity.cop) : "–";
+    return s?.cop != null && (s.counters.energy_electrical ?? 0) >= MIN_COP_KWH ? n(s.cop) : "–";
+  };
+  const kilowatts = (watts: number | undefined) => t("units.kilowatt", { value: n(watts === undefined ? undefined : watts / 1000, 2) });
+  const meteredParts = (parts: Part[], missing: Part[]) =>
+    missing.length === 0
+      ? t("dashboard.status.meteredAll")
+      : t("dashboard.status.metered", {
+          parts: new Intl.ListFormat(locale.tag(), { type: "conjunction" }).format(parts.map((p) => t(PART[p]))),
+        });
 
   return (
     <Card
@@ -91,17 +112,51 @@ export function StatusCard(): JSX.Element {
             </Text>
           }
         />
-        <Stat
-          size={size()}
-          label={t("dashboard.status.cop24h")}
-          icon={ZapIcon}
-          value={<Loading fallback="–">{cop(day())}</Loading>}
-          delta={
-            <Loading fallback={<Skeleton lines={1} />}>
-              <Text tone="muted">{t("dashboard.status.cop7d", { value: cop(week()) })}</Text>
-            </Loading>
+        <Show when={metered()}>
+          <Stat
+            size={size()}
+            label={t("dashboard.status.powerDraw")}
+            icon={PlugIcon}
+            value={kilowatts(live.number("meter", "power"))}
+            delta={
+              <Loading fallback={<Skeleton lines={1} />}>
+                <Show when={day()?.electricity}>
+                  {(e) => <Text tone="muted">{meteredParts(e().parts, e().missing)}</Text>}
+                </Show>
+              </Loading>
+            }
+          />
+        </Show>
+        <Show
+          when={copNow()}
+          fallback={
+            <Stat
+              size={size()}
+              label={t("dashboard.status.cop24h")}
+              icon={ZapIcon}
+              value={<Loading fallback="–">{cop(day())}</Loading>}
+              delta={
+                <Loading fallback={<Skeleton lines={1} />}>
+                  <Text tone="muted">{t("dashboard.status.cop7d", { value: cop(week()) })}</Text>
+                </Loading>
+              }
+            />
           }
-        />
+        >
+          {(now) => (
+            <Stat
+              size={size()}
+              label={t("dashboard.status.copNow")}
+              icon={ZapIcon}
+              value={n(now())}
+              delta={
+                <Loading fallback={<Skeleton lines={1} />}>
+                  <Text tone="muted">{t("dashboard.status.copDay", { value: cop(day()) })}</Text>
+                </Loading>
+              }
+            />
+          )}
+        </Show>
         <Stat
           size={size()}
           label={t("dashboard.status.hotWater")}

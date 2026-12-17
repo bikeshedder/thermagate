@@ -1,6 +1,8 @@
 {
   "celsius": "{$value} °C",
   "kelvin": "{$value} K",
+  "watt": "{$value} W",
+  "wattHour": "{$value} Wh",
   "kilowatt": "{$value} kW",
   "kilowattHour": "{$value} kWh",
   "litresPerHour": "{$value} l/h",

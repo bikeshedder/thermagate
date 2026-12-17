@@ -2,7 +2,7 @@ import type { JSX } from "@solidjs/web";
 import { type Accessor, createContext, createMemo, refresh, useContext } from "solid-js";
 import { apiUrl } from "../config";
 
-export type Unit = "C" | "K" | "kW" | "kWh" | "l/h" | "bar" | "h" | "%" | "A" | "min" | "s";
+export type Unit = "C" | "K" | "W" | "Wh" | "kW" | "kWh" | "l/h" | "bar" | "h" | "%" | "A" | "min" | "s";
 
 export type MultilingualString = {
   de: string;

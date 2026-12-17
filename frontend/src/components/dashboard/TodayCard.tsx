@@ -44,7 +44,11 @@ function TodayList(props: { summary: Summary }): JSX.Element {
     { label: t("dashboard.today.hotWaterCycles"), value: count(s().hotWaterCycles) },
     { label: t("dashboard.today.heating"), value: kwh(s().counters.energy_hp_heating) },
     { label: t("dashboard.today.hotWater"), value: kwh(s().counters.energy_hot_water) },
-    { label: t("dashboard.today.electrical"), value: kwh(s().counters.energy_electrical) },
+    {
+      label: t("dashboard.today.electrical"),
+      // the meter's, finer than the controller's whole kWh
+      value: s().electricity ? kwh(s().electricity!.total, 1) : kwh(s().counters.energy_electrical),
+    },
     { label: t("dashboard.today.backupHeater"), value: kwh(s().backupHeater, 1) },
   ];
   return <DescriptionList items={items()} />;

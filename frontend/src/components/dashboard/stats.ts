@@ -9,6 +9,38 @@ import { Value } from "../../schema";
 
 const MinAvgMax = z.object({ min: z.number(), avg: z.number(), max: z.number() });
 
+/** kWh by the heat pump's mode; unknown: while the gateway didn't know the mode */
+const ByMode = z.object({
+  heating: z.number(),
+  hotWater: z.number(),
+  cooling: z.number(),
+  defrost: z.number(),
+  standby: z.number(),
+  unknown: z.number(),
+});
+export type ByMode = z.infer<typeof ByMode>;
+
+/** A part of the heat pump a meter measures */
+export const Part = z.enum(["outdoor_unit", "indoor_unit", "backup_heater"]);
+export type Part = z.infer<typeof Part>;
+
+/** The metered electricity and the heat it made – only with a meter */
+const Electricity = z.object({
+  parts: z.array(Part),
+  missing: z.array(Part),
+  /** kWh of all meters */
+  total: z.number().nullable(),
+  byMode: ByMode,
+  /** kWh of heat */
+  heat: z.number().nullable(),
+  heatByMode: ByMode,
+  /** heat ÷ total, defrosts included */
+  cop: z.number().nullable(),
+  /** each defrost counted in the mode it interrupted */
+  copByMode: z.object({ heating: z.number().nullable(), hotWater: z.number().nullable(), cooling: z.number().nullable() }),
+});
+export type Electricity = z.infer<typeof Electricity>;
+
 export const Summary = z.object({
   from: z.number(),
   to: z.number(),
@@ -35,6 +67,7 @@ export const Summary = z.object({
   heatEstimate: z.number().nullable(),
   outsideTemp: MinAvgMax.nullable(),
   deltaT: MinAvgMax.nullable(),
+  electricity: Electricity.optional(),
 });
 export type Summary = z.infer<typeof Summary>;
 
