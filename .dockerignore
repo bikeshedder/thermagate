@@ -1,0 +1,10 @@
+/target
+/kiesel
+/manuals
+/screenshots
+/cannelloni-*
+/config.toml
+/old-config.toml
+/thermagate.db*
+**/node_modules
+/frontend/dist
