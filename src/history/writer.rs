@@ -29,7 +29,7 @@ use crate::{
         param::{Param, ParamType},
     },
     config::HistoryConfig,
-    meter,
+    meter, sensor,
 };
 
 /// How long a write's or a bus `SET`'s source waits for the change
@@ -138,6 +138,7 @@ impl Writer {
                     watts,
                     watt_hours,
                 }) => self.meter(&id, t, watts, watt_hours),
+                Ok(Event::Sensor { id, t, value }) => self.sensor(&id, t, value),
                 Ok(Event::Attribute {
                     device,
                     param,
@@ -304,6 +305,19 @@ impl Writer {
                 t,
                 derived::raw(def, value),
             );
+        }
+    }
+
+    fn sensor(&mut self, id: &str, t: i64, value: f64) {
+        if t < PLAUSIBLE_TIME {
+            return;
+        }
+        if let Some(series) = self.series_id(sensor::DEVICE, id) {
+            let raw = (value * 10f64.powi(sensor::SCALE as i32)).round() as i64;
+            self.buffer
+                .write()
+                .expect("history buffer")
+                .sample(series, t, raw);
         }
     }
 

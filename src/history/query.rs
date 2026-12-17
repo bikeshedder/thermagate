@@ -30,6 +30,7 @@ use crate::{
     },
     meter::{self, MeterConfig, Part, RUN_ON_END_KW, RUN_ON_MAX},
     model::{unit::Unit, value::Value},
+    sensor,
 };
 
 /// The most points a series gets: a finer tier is used while it stays below
@@ -592,6 +593,9 @@ impl Ctx<'_> {
     fn meta(&self, device: &str, param: &str) -> Option<(Option<Unit>, u32)> {
         if device == derived::DEVICE {
             return derived::by_name(param).map(|d| (d.unit, d.scale));
+        }
+        if device == sensor::DEVICE {
+            return Some((Some(Unit::DegCelsius), sensor::SCALE));
         }
         if device.starts_with("meter_") {
             return match param {

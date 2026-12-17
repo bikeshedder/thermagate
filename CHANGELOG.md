@@ -82,6 +82,8 @@ history: see "Upgrading from thermagate 0.2" in the README.
   for heating and for hot water. The COP now and of the run show side by
   side. A COP card graphs both of the last 24 hours and each day's COP
   (overall, heating, hot water) of the last 7.
+- External temperature sensors over MQTT (`[[sensor]]`): live under the
+  device `sensor`, recorded, with an offset per sensor.
 - The compressor's runs (`/api/v1/history/runs`, and a card on the
   dashboard): each from its start through the pump's run-on, with mode,
   defrosts, heat and, with a meter, electricity and COP. A gateway restart

@@ -83,3 +83,23 @@ retention_5m = 365
 # power = { topic = "ds100/power", unit = "W" }        # W or kW
 # energy = { topic = "ds100/energy", unit = "kWh" }    # Wh or kWh
 # # power = { topic = "tasmota/tele/meter/SENSOR", unit = "W", json = "/ENERGY/Power" }
+
+# External temperature sensors, read from MQTT: sensors on the pipes that
+# another program publishes. `json` is a JSON pointer into the payload;
+# without it the payload is the number itself. `offset` (K) is added to every
+# reading: from a calibration with two sensors on the same pipe.
+#
+# [[sensor]]
+# id = "hp_feed"                       # a–z, 0–9 and _
+# name = "Heat pump feed"              # shown in the UI
+# topic = "nrg/ds18b20/00000ff854d3"
+# # json = "/temperature"
+# # offset = -0.12
+# # stale_after = 120                  # s without a message: unknown
+#
+# A feed/return pair of them gives a second heat output (heat_power_ext,
+# volume flow × their difference) and its own COPs, next to the heat pump's.
+#
+# [heat]
+# feed = "hp_feed"
+# return = "hp_return"

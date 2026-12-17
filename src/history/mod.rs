@@ -187,6 +187,8 @@ enum Event {
         watts: Option<f64>,
         watt_hours: Option<f64>,
     },
+    /// An external sensor's value
+    Sensor { id: String, t: i64, value: f64 },
     /// The next change of a setting comes from `source`
     Attribute {
         device: Device,
@@ -232,6 +234,15 @@ impl Recorder {
             t: unix_now(),
             watts,
             watt_hours,
+        });
+    }
+
+    /// The external sensor `id` read `value`
+    pub fn sensor(&self, id: &str, value: f64) {
+        self.send(Event::Sensor {
+            id: id.to_owned(),
+            t: unix_now(),
+            value,
         });
     }
 

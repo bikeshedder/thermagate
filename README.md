@@ -132,6 +132,24 @@ A meter needs `power`, `energy` or both; thermagate derives the missing one, the
 
 The live values show under the device `meter`: `power` (W) and `energy` (kWh) of all meters together, and with more than one meter each meter's `<id>_power`. `measures` says which parts of the heat pump a meter covers, so a meter on the outdoor unit alone is not compared with the heat output of the backup heater. With a meter there are two live COPs (also in Home Assistant): `derived/cop`, the heat output now over the metered power now, while the compressor runs and doesn't defrost; and `derived/cop_run`, the heat over the electricity of the compressor's run so far, from its start through the pump's run-on (it ends when the heat falls to 0.05 kW, at the latest 15 minutes after the stop), defrosts included. After a run `cop_run` keeps the last run's COP. The heat lags behind at the start of a run, so `cop_run` starts low and climbs; over the whole run it evens out.
 
+## External sensors
+
+Sensors of your own on the pipes (DS18B20s, Shelly, ESPHome, …) that publish to MQTT can be read too. Add one `[[sensor]]` block per sensor:
+
+```toml
+[[sensor]]
+id = "hp_feed"                       # a–z, 0–9 and _
+name = "Heat pump feed"              # shown in the UI
+topic = "nrg/ds18b20/00000ff854d3"   # °C
+# json = "/temperature"              # a JSON pointer, if the payload is JSON
+# offset = -0.12                     # K, added to every reading
+# stale_after = 120                  # s without a message: unknown
+```
+
+Their live values show under the device `sensor` (`sensor/<id>`, the offset applied), and the history keeps them. A retained value shows, but isn't recorded: it may be old.
+
+**Calibrating:** clip two sensors onto the same pipe for a while; the difference they show is their offset. Put it as `offset` on one of them.
+
 ## Home Assistant
 
 thermagate announces itself and every CAN device with published params as Home Assistant devices (MQTT device discovery). It is configured in `[home_assistant]`; every key is optional:

@@ -34,6 +34,7 @@ use crate::{
     model::value::Value,
     mqtt::{self, Publisher},
     selection::{self, Tier},
+    sensor::{self, Sensors},
     web::{self, ParamInfo, ParamUpdate, run_server},
 };
 
@@ -141,6 +142,8 @@ pub struct Params {
     pub recorder: Recorder,
     /// The electricity meters, if there are any
     meters: Option<Arc<tokio::sync::Mutex<Meters>>>,
+    /// The external sensors, if there are any
+    sensors: Option<Arc<tokio::sync::Mutex<Sensors>>>,
 }
 
 impl Params {
@@ -328,6 +331,8 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         write_settle: config.query.write_settle,
         recorder: recorder.clone(),
         meters,
+        sensors: (!config.sensor.is_empty())
+            .then(|| Arc::new(tokio::sync::Mutex::new(Sensors::new(&config.sensor)))),
     };
     info!(
         "Publishing to the MQTT broker at {}:{}",
@@ -379,7 +384,11 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     if let Some(meters) = &params.meters {
         info!("Reading {} meter(s) from MQTT", config.meter.len());
         let sink = MeterSink(params.clone());
-        tokio::spawn(meter::run(meter_client, meters.clone(), sink));
+        tokio::spawn(meter::run(meter_client.clone(), meters.clone(), sink));
+    }
+    if let Some(sensors) = &params.sensors {
+        let sink = SensorSink(params.clone());
+        tokio::spawn(sensor::run(meter_client.clone(), sensors.clone(), sink));
     }
     if history.is_some() {
         tokio::spawn(read_device_months(params.clone(), catalog.clone()));
@@ -804,6 +813,22 @@ impl Params {
     }
 }
 
+/// The sensors' live values go to the device "sensor", their readings to
+/// the history
+struct SensorSink(Params);
+
+impl sensor::Sink for SensorSink {
+    async fn update(&self, id: &str, value: Option<f64>) {
+        self.0
+            .pseudo(sensor::DEVICE, id, value, sensor::SCALE)
+            .await;
+    }
+
+    fn record(&self, id: &str, value: f64) {
+        self.0.recorder.sensor(id, value);
+    }
+}
+
 /// The meters' live values go to the device "meter", their readings to the
 /// history
 struct MeterSink(Params);
@@ -993,6 +1018,7 @@ mod tests {
             write_settle: Duration::ZERO,
             recorder: Recorder::disabled(),
             meters: None,
+            sensors: None,
         };
         (params, reads_rx, writes_rx)
     }

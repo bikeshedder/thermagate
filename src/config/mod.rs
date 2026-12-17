@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_with::{DurationSecondsWithFrac, serde_as};
 use thiserror::Error;
 
-use crate::meter::{self, MeterConfig, MeterConfigError};
+use crate::{
+    meter::{self, MeterConfig, MeterConfigError},
+    sensor::{self, HeatConfig, SensorConfig, SensorConfigError},
+};
 
 pub const DEFAULT_CONFIG: &str = include_str!("default.toml");
 
@@ -33,6 +36,11 @@ pub struct Config {
     /// External electricity meters, read from MQTT
     #[serde(default)]
     pub meter: Vec<MeterConfig>,
+    /// External temperature sensors, read from MQTT
+    #[serde(default)]
+    pub sensor: Vec<SensorConfig>,
+    /// The external feed/return pair for a second heat output
+    pub heat: Option<HeatConfig>,
 }
 
 impl Config {
@@ -61,6 +69,7 @@ impl Config {
             .extract()
             .map_err(|e| ConfigError::Invalid(Box::new(e)))?;
         meter::check(&config.meter)?;
+        sensor::check(&config.sensor, config.heat.as_ref())?;
         Ok(config)
     }
 
@@ -262,6 +271,8 @@ impl HistoryConfig {
 pub enum ConfigError {
     #[error("Invalid [[meter]]: {0}")]
     Meter(#[from] MeterConfigError),
+    #[error("Invalid [[sensor]] or [heat]: {0}")]
+    Sensor(#[from] SensorConfigError),
     #[error("Cannot read {0}: {1}")]
     Read(String, #[source] std::io::Error),
     #[error(
@@ -314,6 +325,32 @@ mod tests {
     fn unknown_keys() {
         let err = load("[mqtt]\ncolor = \"red\"\n").unwrap_err();
         assert!(matches!(err, ConfigError::Invalid(_)), "{err}");
+    }
+
+    #[test]
+    fn sensors() {
+        let config = load(
+            r#"
+            [[sensor]]
+            id = "hp_feed"
+            topic = "nrg/ds18b20/00000ff854d3"
+
+            [[sensor]]
+            id = "hp_return"
+            topic = "nrg/ds18b20/00000ff8e614"
+
+            [heat]
+            feed = "hp_feed"
+            return = "hp_return"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.sensor.len(), 2);
+        assert_eq!(config.heat.unwrap().return_, "hp_return");
+        let default = load("").unwrap();
+        assert!(default.sensor.is_empty() && default.heat.is_none());
+        let invalid = load("[heat]\nfeed = \"a\"\nreturn = \"b\"\n");
+        assert!(matches!(invalid, Err(ConfigError::Sensor(_))));
     }
 
     #[test]

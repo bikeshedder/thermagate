@@ -11,6 +11,7 @@ pub mod model;
 pub mod mqtt;
 pub mod mqtt_input;
 pub mod selection;
+pub mod sensor;
 pub mod utils;
 pub mod web;
 
