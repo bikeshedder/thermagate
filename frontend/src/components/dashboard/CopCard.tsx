@@ -1,0 +1,135 @@
+import { Card, LineChart, type LineSeries, SegmentedControl, Skeleton, Stack, Text, useDevice, useLocale } from "@kiesel-ui/kiesel";
+import type { JSX } from "@solidjs/web";
+import { Activity as ActivityIcon } from "lucide";
+import { Loading, Match, Show, Switch, createMemo, createSignal } from "solid-js";
+import { t } from "../../i18n";
+import { useNow } from "./live";
+import { DAY, type Day, copPoints, fetchDaily, fetchSeries } from "./stats";
+
+type Range = "day" | "week";
+
+/** Local midnight `days` before the day of `time` (unix seconds) */
+function midnight(time: number, days = 0): number {
+  const day = new Date(time * 1000);
+  day.setHours(0, 0, 0, 0);
+  day.setDate(day.getDate() - days);
+  return Math.floor(day.getTime() / 1000);
+}
+
+/** The local date of a moment as the API writes it: "2026-12-16" */
+const isoDate = (time: number) => {
+  const d = new Date(time * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/** The COP: the live one of the last 24 hours, and each day's of the last 7 days – only with a meter */
+export function CopCard(): JSX.Element {
+  const [range, setRange] = createSignal<Range>("day");
+  const device = useDevice();
+  const options = () => [
+    { value: "day" as const, label: t("dashboard.cop.day") },
+    { value: "week" as const, label: t("dashboard.cop.week") },
+  ];
+  const rangeControl = () => (
+    <SegmentedControl label={t("dashboard.cop.range")} hideLabel block={device.narrow()} options={options()} value={range()} onChange={setRange} />
+  );
+  return (
+    <Card title={t("dashboard.cop.title")} icon={ActivityIcon} level={2} actions={device.narrow() ? undefined : rangeControl()}>
+      <Stack>
+        <Show when={device.narrow()}>{rangeControl()}</Show>
+        <Switch>
+          <Match when={range() === "day"}>
+            <LiveCop />
+          </Match>
+          <Match when={range() === "week"}>
+            <DailyCop />
+          </Match>
+        </Switch>
+      </Stack>
+    </Card>
+  );
+}
+
+/** Every `every` full hours from..to (hours since a midnight) */
+const hourTicks = (from: number, to: number, every: number) =>
+  Array.from({ length: Math.floor(to / every) - Math.ceil(from / every) + 1 }, (_, i) => (Math.ceil(from / every) + i) * every);
+
+const copFormat = (locale: ReturnType<typeof useLocale>) => (v: number) =>
+  locale.number(v, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+
+/** The live COP of the last 24 hours, with gaps while the compressor was off */
+function LiveCop(): JSX.Element {
+  const locale = useLocale();
+  const device = useDevice();
+  const time = useNow(300);
+  const data = createMemo(async () => {
+    const to = time();
+    const from = to - DAY;
+    const series = await fetchSeries("derived", ["cop"], from, to).catch(() => null);
+    const cop = series?.find((s) => s.param === "cop");
+    // x in hours since the midnight before: the axis' round steps are full hours
+    const zero = midnight(from);
+    const hours = (ms: number) => (ms / 1000 - zero) / 3600;
+    return { from: hours(from * 1000), to: hours(to * 1000), points: (cop ? copPoints(cop) : []).map((p) => ({ x: hours(p.x), y: p.y })) };
+  });
+  /** Hours since the midnight before as the time of day – right for 24 hours, a change of clocks aside */
+  const timeFormat = (hours: number) => locale.time(Math.round((((hours % 24) + 24) % 24) * 60) % (24 * 60));
+  return (
+    <Loading fallback={<Skeleton lines={6} />}>
+      <Show when={data().points.length > 0} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
+        <LineChart
+          label={t("dashboard.cop.title")}
+          series={[{ label: t("dashboard.cop.live"), points: data().points, tone: "accent" }]}
+          xMin={data().from}
+          xMax={data().to}
+          yMin={0}
+          xTicks={hourTicks(data().from, data().to, device.narrow() ? 6 : 3)}
+          xFormat={timeFormat}
+          yFormat={copFormat(locale)}
+          legend={false}
+        />
+      </Show>
+    </Loading>
+  );
+}
+
+/** Each day's COP of the last 7 days: overall, heating and hot water */
+function DailyCop(): JSX.Element {
+  const locale = useLocale();
+  const time = useNow(600);
+  const days = createMemo(async () => {
+    const to = time();
+    const from = midnight(to, 6);
+    const list = await fetchDaily(from, to).catch(() => null);
+    return { from, list: list ?? [] };
+  });
+  const series = createMemo((): LineSeries[] => {
+    const { from, list } = days();
+    const byDate = new Map(list.map((d) => [d.date, d]));
+    const line = (label: string, tone: string, cop: (d: Day) => number | null | undefined): LineSeries => ({
+      label,
+      tone,
+      points: Array.from({ length: 7 }, (_, i) => {
+        const day = byDate.get(isoDate(from + i * DAY + 2 * 3600)); // past a change of clocks
+        return { x: i, y: (day && cop(day)) ?? Number.NaN };
+      }),
+    });
+    return [
+      line(t("dashboard.cop.overall"), "accent", (d) => d.electricity?.cop),
+      line(t("dashboard.energy.heating"), "warning", (d) => d.electricity?.copByMode.heating),
+      line(t("dashboard.energy.hotWater"), "success", (d) => d.electricity?.copByMode.hotWater),
+    ];
+  });
+  const weekday = (i: number) => {
+    const start = days().from + Math.round(i) * DAY + 2 * 3600;
+    return new Intl.DateTimeFormat(locale.tag(), { weekday: "short" }).format(new Date(start * 1000));
+  };
+  const any = () => series().some((s) => s.points.some((p) => Number.isFinite(p.y)));
+  return (
+    <Loading fallback={<Skeleton lines={6} />}>
+      <Show when={any()} fallback={<Text tone="muted">{t("dashboard.cop.dailyEmpty")}</Text>}>
+        <LineChart label={t("dashboard.cop.title")} series={series()} xMin={0} xMax={6} yMin={0} xFormat={weekday} yFormat={copFormat(locale)} />
+      </Show>
+    </Loading>
+  );
+}

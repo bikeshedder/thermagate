@@ -1,7 +1,8 @@
 import { Grid, ObjectHeader, PageContent, Stack, useDevice } from "@kiesel-ui/kiesel";
 import { Gauge as GaugeIcon } from "lucide";
-import { For, createEffect } from "solid-js";
+import { For, Show, createEffect } from "solid-js";
 import { CircuitCard } from "../components/dashboard/CircuitCard";
+import { CopCard } from "../components/dashboard/CopCard";
 import { EnergyCard } from "../components/dashboard/EnergyCard";
 import { FlowCard } from "../components/dashboard/FlowCard";
 import { HistoryCard } from "../components/dashboard/HistoryCard";
@@ -10,6 +11,7 @@ import { ModeCard } from "../components/dashboard/ModeCard";
 import { ScheduleCard } from "../components/dashboard/ScheduleCard";
 import { StatusCard } from "../components/dashboard/StatusCard";
 import { TodayCard } from "../components/dashboard/TodayCard";
+import { useLive } from "../components/dashboard/live";
 import { useMixers } from "../contexts/mixers";
 import { useSocket } from "../contexts/socket";
 import { t } from "../i18n";
@@ -27,6 +29,9 @@ export function Dashboard() {
   const device = useDevice();
   // the heating circuits: HC1, and HC(k+1) of every mixer k the bus scan found
   const mixers = useMixers();
+  const live = useLive();
+  /** A meter is configured: its values come under the device "meter" */
+  const metered = () => live.entry("meter", "power") !== undefined;
   const circuits = () => [1, ...mixers().map((mixer) => mixer + 1)];
   createEffect(
     () => connected(),
@@ -46,6 +51,9 @@ export function Dashboard() {
             <TodayCard />
           </Grid>
           <HistoryCard />
+          <Show when={metered()}>
+            <CopCard />
+          </Show>
           <Grid min="340px" fit gap={5}>
             <HotWaterCard />
             <For each={circuits()}>{(n) => <CircuitCard number={n} />}</For>

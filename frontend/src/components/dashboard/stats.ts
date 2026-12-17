@@ -93,6 +93,21 @@ const States = z.object({
 });
 export type States = z.infer<typeof States>;
 
+/**
+ * The live COP's buckets as points (x in ms), the line broken where buckets
+ * are missing: the live COP only has a value while the compressor runs
+ */
+export function copPoints(series: Series): { x: number; y: number }[] {
+  const points: { x: number; y: number }[] = [];
+  let last: number | undefined;
+  for (const [time, avg] of series.points) {
+    if (last !== undefined && time - last > series.step) points.push({ x: (last + series.step) * 1000, y: Number.NaN });
+    points.push({ x: time * 1000, y: avg });
+    last = time;
+  }
+  return points;
+}
+
 export const HOUR = 60 * 60;
 export const DAY = 24 * HOUR;
 
