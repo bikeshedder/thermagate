@@ -1,9 +1,10 @@
-import { Dial, NumberField, Select, Stack, Switch, TimeField, useLocale } from "@kiesel-ui/kiesel";
+import { Dial, NumberField, RadioGroup, Select, Stack, Switch, TimeField, useLocale } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { Match, Show, Switch as Branch } from "solid-js";
-import { type CatalogParam, localized, unitOf, variantsOf } from "../contexts/catalog";
-import { language, t } from "../i18n";
+import { type CatalogParam, unitOf, variantsOf } from "../contexts/catalog";
+import { t } from "../i18n";
 import type { Value } from "../schema";
+import { variantOption } from "./enumOptions";
 import { unitSymbol, writeText } from "./ParamValue";
 
 type Kind = "bool" | "integer" | "decimal" | "enum" | "time" | "timeRange";
@@ -84,6 +85,9 @@ export function WriteField(props: {
     const [start, end] = (text() ?? "").split("-");
     return { start: start?.trim() || undefined, end: end?.trim() || undefined };
   };
+  const options = () => variantsOf(props.param).map(variantOption);
+  /** Variants with a description read better as a list than in a select */
+  const described = () => options().some((o) => o.description);
   const setRange = (start: string | undefined, end: string | undefined) => setText(start && end ? `${start}-${end}` : undefined);
 
   return (
@@ -124,14 +128,11 @@ export function WriteField(props: {
           autoFocus
         />
       </Match>
+      <Match when={kind() === "enum" && described()}>
+        <RadioGroup label={t("write.value")} hideLabel options={options()} value={text()} onChange={setText} />
+      </Match>
       <Match when={kind() === "enum"}>
-        <Select
-          label={t("write.value")}
-          options={variantsOf(props.param).map((v) => ({ value: v.code, label: localized(v.label, language()) }))}
-          value={text()}
-          onChange={setText}
-          block
-        />
+        <Select label={t("write.value")} options={options()} value={text()} onChange={setText} block />
       </Match>
       <Match when={kind() === "time"}>
         <TimeField label={t("write.value")} value={text()} onChange={setText} step={15} steppers />

@@ -27,6 +27,10 @@ export type EnumVariant = {
   value: number;
   code: string;
   label: MultilingualString;
+  /** What the variant does, in one line (data/enums.csv) */
+  description?: MultilingualString;
+  /** A lucide icon name, kebab-case – see components/enumOptions.ts */
+  icon?: string;
 };
 
 type ClockTime = { hour: number; minute: number };
