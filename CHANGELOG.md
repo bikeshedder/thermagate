@@ -82,6 +82,10 @@ history: see "Upgrading from thermagate 0.2" in the README.
   for heating and for hot water. The COP now and of the run show side by
   side. A COP card graphs both of the last 24 hours and each day's COP
   (overall, heating, hot water) of the last 7.
+- The compressor's runs (`/api/v1/history/runs`, and a card on the
+  dashboard): each from its start through the pump's run-on, with mode,
+  defrosts, heat and, with a meter, electricity and COP. A gateway restart
+  of up to 2 minutes doesn't split a run.
 - The heat output of the heat pump alone (`heat_power_phx`), measured after
   the plate heat exchanger, before the backup heater.
 - Jump to a page or a parameter from the search in the top bar (Ctrl+K / ⌘K):

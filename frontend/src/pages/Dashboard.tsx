@@ -8,6 +8,7 @@ import { FlowCard } from "../components/dashboard/FlowCard";
 import { HistoryCard } from "../components/dashboard/HistoryCard";
 import { HotWaterCard } from "../components/dashboard/HotWaterCard";
 import { ModeCard } from "../components/dashboard/ModeCard";
+import { RunsCard } from "../components/dashboard/RunsCard";
 import { ScheduleCard } from "../components/dashboard/ScheduleCard";
 import { StatusCard } from "../components/dashboard/StatusCard";
 import { TodayCard } from "../components/dashboard/TodayCard";
@@ -54,6 +55,7 @@ export function Dashboard() {
           <Show when={metered()}>
             <CopCard />
           </Show>
+          <RunsCard metered={metered()} />
           <Grid min="340px" fit gap={5}>
             <HotWaterCard />
             <For each={circuits()}>{(n) => <CircuitCard number={n} />}</For>

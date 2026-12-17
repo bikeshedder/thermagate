@@ -71,6 +71,24 @@ export const Summary = z.object({
 });
 export type Summary = z.infer<typeof Summary>;
 
+/** A run of the compressor with the pump's run-on after it */
+export const CompressorRun = z.object({
+  start: z.number(),
+  /** null while it runs */
+  stop: z.number().nullable(),
+  /** The run-on's end; null while it goes on */
+  end: z.number().nullable(),
+  /** Heating, HotWater or Cooling */
+  mode: z.string().nullable(),
+  defrosts: z.number(),
+  /** kWh */
+  heat: z.number().nullable(),
+  /** kWh the meters counted */
+  electricity: z.number().nullable(),
+  cop: z.number().nullable(),
+});
+export type CompressorRun = z.infer<typeof CompressorRun>;
+
 export const Day = Summary.extend({ date: z.string() });
 export type Day = z.infer<typeof Day>;
 
@@ -129,6 +147,9 @@ async function get<T>(route: string, query: Record<string, string | number>, sch
 
 /** The statistics of from..to */
 export const fetchSummary = (from: number, to: number) => get("history/summary", { from, to }, Summary);
+
+/** The compressor's runs that started from..to, oldest first */
+export const fetchRuns = (from: number, to: number) => get("history/runs", { from, to }, z.array(CompressorRun));
 
 /** The statistics of each local day from..to touches */
 export const fetchDaily = (from: number, to: number) => get("history/daily", { from, to }, z.array(Day));

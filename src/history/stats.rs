@@ -179,6 +179,46 @@ pub fn min_avg_max(buckets: &[Bucket], scale: u32) -> Option<MinAvgMax> {
     })
 }
 
+/// The compressor's runs in a timeline of its state: (start, stop), the
+/// stop `None` while it still runs at the end. Only a start from a known
+/// "off" counts – a run that was going when the gateway started has no
+/// start. An unknown stretch of at most `bridge` seconds between two equal
+/// states (the gateway restarted) is taken as that state.
+pub fn compressor_runs(timeline: &Timeline, bridge: i64) -> Vec<(i64, Option<i64>)> {
+    let on = |state: State| state.map(|v| v != 0);
+    // the stretches of each state, short unknown ones bridged
+    let mut stretches: Vec<(i64, i64, Option<bool>)> = Vec::new();
+    for (from, to, state, _) in runs(timeline) {
+        let state = on(state);
+        stretches.push((from, to, state));
+        let n = stretches.len();
+        if n >= 3
+            && stretches[n - 2].2.is_none()
+            && stretches[n - 2].1 - stretches[n - 2].0 <= bridge
+            && stretches[n - 3].2 == state
+        {
+            stretches.truncate(n - 2);
+            stretches.last_mut().expect("a stretch").1 = to;
+        } else if n >= 2 && stretches[n - 2].2 == state {
+            stretches.pop();
+            stretches.last_mut().expect("a stretch").1 = to;
+        }
+    }
+    let mut out = Vec::new();
+    for (i, (from, to, state)) in stretches.iter().enumerate() {
+        if *state != Some(true) || i == 0 || stretches[i - 1].2 != Some(false) {
+            continue;
+        }
+        match stretches.get(i + 1) {
+            Some((_, _, Some(false))) => out.push((*from, Some(*to))),
+            // the gateway stopped: when it stopped isn't known
+            Some(_) => {}
+            None => out.push((*from, (*to < timeline.to).then_some(*to))),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,6 +327,34 @@ mod tests {
                 avg: 0.75,
                 max: 3.0
             })
+        );
+    }
+
+    #[test]
+    fn compressor_runs_bridge_restarts() {
+        let timeline = Timeline {
+            from: 0,
+            to: 10_000,
+            initial: Some(1),
+            changes: vec![
+                // going when the gateway started: no start
+                (100, Some(0)),
+                (1000, Some(1)),
+                // a restart of 30 s while it ran
+                (1500, None),
+                (1530, Some(1)),
+                (2000, Some(0)),
+                // a long gap: unknown how it went on
+                (3000, Some(1)),
+                (3100, None),
+                (5000, Some(0)),
+                // still running at the end
+                (9000, Some(1)),
+            ],
+        };
+        assert_eq!(
+            compressor_runs(&timeline, 120),
+            vec![(1000, Some(2000)), (9000, None)]
         );
     }
 }

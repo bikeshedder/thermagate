@@ -120,6 +120,7 @@ pub async fn run_server(
         .route("/api/v1/history/states", get(history_states))
         .route("/api/v1/history/summary", get(history_summary))
         .route("/api/v1/history/daily", get(history_daily))
+        .route("/api/v1/history/runs", get(history_runs))
         .route("/api/v1/history/months", get(history_months))
         .route("/api/v1/settings_log", get(settings_log))
         .with_state(AppState {
@@ -472,6 +473,15 @@ async fn history_daily(state: State<AppState>, query: Query<Range>) -> impl Into
     };
     let (from, to) = query.get();
     history_reply(history.daily(from, to).await)
+}
+
+/// `?from=…&to=…`: the compressor's runs that started then
+async fn history_runs(state: State<AppState>, query: Query<Range>) -> impl IntoResponse {
+    let Some(history) = &state.history else {
+        return history_disabled();
+    };
+    let (from, to) = query.get();
+    history_reply(history.runs(from, to).await)
 }
 
 async fn history_months(state: State<AppState>) -> impl IntoResponse {

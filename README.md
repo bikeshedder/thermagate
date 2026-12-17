@@ -104,6 +104,7 @@ The web API serves it (times in unix seconds; `from` and `to` default to the las
 | `GET /api/v1/history/states?device=hg1&param=mode` | the state at `from` and each change |
 | `GET /api/v1/history/summary` | compressor run time, starts and current run, defrosts, hot water cycles, counter deltas, COP, backup heater and estimated heat (kWh), outside temperature, delta T; with a meter its electricity and the heat by mode and the COPs (`electricity`) |
 | `GET /api/v1/history/daily` | the same per local day |
+| `GET /api/v1/history/runs` | the compressor's runs that started in `from..to`: start, stop, end of the pump's run-on, mode, defrosts; with a meter the heat, electricity and COP of each |
 | `GET /api/v1/history/months` | the heat pump's monthly statistics |
 | `GET /api/v1/settings_log?device=hc1&param=max_feed_temp` | settings changes, newest first |
 
