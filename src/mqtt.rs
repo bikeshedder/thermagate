@@ -30,7 +30,7 @@ use crate::{
     can::{device::Device, driver::BusState},
     catalog::param::{Param, ParamType},
     config::{Config, Language},
-    history::derived::{COP, DERIVED, Derived},
+    history::derived::{COPS, DERIVED, Derived},
     model::{unit::Unit, value::Value},
 };
 
@@ -89,7 +89,7 @@ pub struct Publisher {
     /// The name of the gateway, which prefixes the device names.
     name: String,
     language: Language,
-    /// A meter is configured: the live COP is published
+    /// A meter is configured: the live COPs are published
     metered: bool,
 }
 
@@ -168,7 +168,7 @@ impl Publisher {
         let derived: Vec<_> = if device == Device::HG1 {
             DERIVED
                 .iter()
-                .chain(self.metered.then_some(&COP))
+                .chain(COPS.into_iter().filter(|_| self.metered))
                 .map(|def| (def.name, add_derived(&mut child, def, self.language)))
                 .collect()
         } else {

@@ -735,11 +735,11 @@ impl Params {
         publisher.publish_derived(def.name, Some(value));
         self.pseudo(derived::DEVICE, def.name, Some(value), def.scale)
             .await;
-        // the heat the live COP is made of
+        // the heat the live COPs are made of
         let Some(meters) = &self.meters else {
             return;
         };
-        let cop = {
+        let cops = {
             let mut meters = meters.lock().await;
             if def.name != meters.heat_series() {
                 return;
@@ -747,15 +747,20 @@ impl Params {
             let now = meters.now();
             meters.cop.heat(value, now)
         };
-        if let Some(cop) = cop {
-            self.recorder.derived(&derived::COP, t, cop);
+        for (def, cop, record) in [
+            (&derived::COP, cops.now, true),
+            // the last run's only shows: a run is recorded while it lasts
+            (&derived::COP_RUN, cops.run, cops.running),
+        ] {
+            if let Some(cop) = cop.filter(|_| record) {
+                self.recorder.derived(def, t, cop);
+            }
+            publisher.publish_derived(def.name, cop);
+            self.pseudo(derived::DEVICE, def.name, cop, def.scale).await;
         }
-        publisher.publish_derived(derived::COP.name, cop);
-        self.pseudo(derived::DEVICE, derived::COP.name, cop, derived::COP.scale)
-            .await;
     }
 
-    /// A value the live COP depends on came: the compressor's or the mode
+    /// A value the live COPs depend on came: the compressor's or the mode
     async fn cop_condition(&self, device: Device, param: &CatalogParam, value: Option<&Value>) {
         let Some(meters) = &self.meters else {
             return;

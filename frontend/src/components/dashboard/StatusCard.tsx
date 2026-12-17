@@ -61,6 +61,11 @@ export function StatusCard(): JSX.Element {
     if (metered()) return s?.electricity?.cop != null ? n(s.electricity.cop) : "–";
     return s?.cop != null && (s.counters.energy_electrical ?? 0) >= MIN_COP_KWH ? n(s.cop) : "–";
   };
+  /** A moment (unix seconds) as the time of day */
+  const clock = (time: number) => {
+    const d = new Date(time * 1000);
+    return locale.time(d.getHours() * 60 + d.getMinutes());
+  };
   /** Standby draws a few watts, so W below 1 kW and kW above */
   const power = (watts: number | undefined) =>
     watts !== undefined && Math.abs(watts) < 1000
@@ -88,20 +93,8 @@ export function StatusCard(): JSX.Element {
           </Callout>
         )}
       </Show>
-      <Grid min="120px" gap={4} fit stats>
-        <Stat
-          size={size()}
-          label={t("dashboard.status.outside")}
-          icon={SunIcon}
-          value={celsius(live.number("hg1", "outside_temp"))}
-          delta={
-            <Loading fallback={<Skeleton lines={1} />}>
-              <Show when={day()?.outsideTemp}>
-                {(temp) => <Text tone="muted">{t("dashboard.status.average24h", { value: celsius(temp().avg) })}</Text>}
-              </Show>
-            </Loading>
-          }
-        />
+      {/* with a meter two rows: the energy figures, then the temperatures and pressure */}
+      <Grid min="120px" columns={metered() && !narrow() ? 4 : undefined} gap={4} fit stats>
         <Stat
           size={size()}
           label={t("dashboard.status.heatOutput")}
@@ -161,6 +154,32 @@ export function StatusCard(): JSX.Element {
             />
           )}
         </Show>
+        <Show when={metered()}>
+          <Stat
+            size={size()}
+            label={t(compressor() ? "dashboard.status.copThisRun" : "dashboard.status.copLastRun")}
+            icon={ZapIcon}
+            value={n(live.number("derived", "cop_run"))}
+            delta={
+              <Show when={compressor() && day()?.compressor?.runningSince}>
+                {(since) => <Text tone="muted">{t("dashboard.status.runSince", { time: clock(since()) })}</Text>}
+              </Show>
+            }
+          />
+        </Show>
+        <Stat
+          size={size()}
+          label={t("dashboard.status.outside")}
+          icon={SunIcon}
+          value={celsius(live.number("hg1", "outside_temp"))}
+          delta={
+            <Loading fallback={<Skeleton lines={1} />}>
+              <Show when={day()?.outsideTemp}>
+                {(temp) => <Text tone="muted">{t("dashboard.status.average24h", { value: celsius(temp().avg) })}</Text>}
+              </Show>
+            </Loading>
+          }
+        />
         <Stat
           size={size()}
           label={t("dashboard.status.hotWater")}

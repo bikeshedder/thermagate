@@ -57,7 +57,7 @@ const hourTicks = (from: number, to: number, every: number) =>
 const copFormat = (locale: ReturnType<typeof useLocale>) => (v: number) =>
   locale.number(v, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 
-/** The live COP of the last 24 hours, with gaps while the compressor was off */
+/** The live COPs of the last 24 hours – now and of the run – with gaps between the runs */
 function LiveCop(): JSX.Element {
   const locale = useLocale();
   const device = useDevice();
@@ -65,28 +65,33 @@ function LiveCop(): JSX.Element {
   const data = createMemo(async () => {
     const to = time();
     const from = to - DAY;
-    const series = await fetchSeries("derived", ["cop"], from, to).catch(() => null);
-    const cop = series?.find((s) => s.param === "cop");
+    const series = await fetchSeries("derived", ["cop", "cop_run"], from, to).catch(() => null);
     // x in hours since the midnight before: the axis' round steps are full hours
     const zero = midnight(from);
     const hours = (ms: number) => (ms / 1000 - zero) / 3600;
-    return { from: hours(from * 1000), to: hours(to * 1000), points: (cop ? copPoints(cop) : []).map((p) => ({ x: hours(p.x), y: p.y })) };
+    const points = (param: string) => {
+      const s = series?.find((x) => x.param === param);
+      return (s ? copPoints(s) : []).map((p) => ({ x: hours(p.x), y: p.y }));
+    };
+    return { from: hours(from * 1000), to: hours(to * 1000), now: points("cop"), run: points("cop_run") };
   });
   /** Hours since the midnight before as the time of day – right for 24 hours, a change of clocks aside */
   const timeFormat = (hours: number) => locale.time(Math.round((((hours % 24) + 24) % 24) * 60) % (24 * 60));
   return (
     <Loading fallback={<Skeleton lines={6} />}>
-      <Show when={data().points.length > 0} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
+      <Show when={data().now.length + data().run.length > 0} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
         <LineChart
           label={t("dashboard.cop.title")}
-          series={[{ label: t("dashboard.cop.live"), points: data().points, tone: "accent" }]}
+          series={[
+            { label: t("dashboard.cop.live"), points: data().now, tone: "accent" },
+            { label: t("dashboard.cop.run"), points: data().run, tone: "warning" },
+          ]}
           xMin={data().from}
           xMax={data().to}
           yMin={0}
           xTicks={hourTicks(data().from, data().to, device.narrow() ? 6 : 3)}
           xFormat={timeFormat}
           yFormat={copFormat(locale)}
-          legend={false}
         />
       </Show>
     </Loading>

@@ -70,15 +70,18 @@ history: see "Upgrading from thermagate 0.2" in the README.
   `meter`. The history keeps them; the summaries (`electricity`) split the
   electricity and heat by mode, with a COP for heating, hot water and
   cooling (a defrost counted in the mode it interrupted).
-- A live COP with a meter (`cop`, also in Home Assistant, and recorded):
-  the heat over the metered power of the last 10 minutes, while the
-  compressor ran all of them without a defrost.
+- Live COPs with a meter (also in Home Assistant, and recorded): `cop`, the
+  heat output now over the metered power now, while the compressor runs and
+  doesn't defrost; `cop_run`, the heat over the electricity of the
+  compressor's run so far – from its start through the pump's run-on,
+  defrosts included – and after the run the last run's.
 - Dashboard with a meter: the power draw and what is metered, the COP now
   while the compressor runs, the meter's COP for 24 h and 7 days, and
   today's electricity to 0.1 kWh. Today and the last 7 days show it by mode
   (heating, hot water, cooling, defrost, standby), the 7 days with the COP
-  for heating and for hot water. A COP card graphs the live COP of the last
-  24 hours and each day's COP (overall, heating, hot water) of the last 7.
+  for heating and for hot water. The COP now and of the run show side by
+  side. A COP card graphs both of the last 24 hours and each day's COP
+  (overall, heating, hot water) of the last 7.
 - The heat output of the heat pump alone (`heat_power_phx`), measured after
   the plate heat exchanger, before the backup heater.
 - Jump to a page or a parameter from the search in the top bar (Ctrl+K / ⌘K):

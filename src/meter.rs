@@ -303,7 +303,7 @@ pub fn series_device(id: &str) -> String {
 /// The meters, read by [`run`]
 pub struct Meters {
     pub meters: Vec<Meter>,
-    /// The COP of the last minutes
+    /// The live COPs
     pub cop: LiveCop,
     started: Instant,
 }
@@ -384,100 +384,158 @@ impl Meters {
     }
 }
 
-/// How long the live COP looks back, in seconds
-pub const COP_WINDOW: f64 = 600.0;
-
-/// How much of the start of the window samples may miss, in seconds
-const COP_SLACK: f64 = 60.0;
-
 /// Below this many W the COP isn't worth showing
 const COP_MIN_WATTS: f64 = 50.0;
 
-/// The COP of the last [`COP_WINDOW`] seconds: the heat's average over the
-/// metered power's. Only while the compressor ran the whole window without
-/// a defrost and the meters weren't stale. The times are [`Meters::now`].
+/// A run's COP shows once it ran this long, in seconds
+const RUN_MIN_SECONDS: f64 = 60.0;
+
+/// The pump's run-on after the compressor stopped ends when the heat falls
+/// to this (kW) …
+pub const RUN_ON_END_KW: f64 = 0.05;
+
+/// … or at the latest after this many seconds
+pub const RUN_ON_MAX: f64 = 900.0;
+
+/// The live COPs, at a heat value
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Cops {
+    /// The heat now over the power now, while the compressor runs and
+    /// doesn't defrost
+    pub now: Option<f64>,
+    /// The heat over the electricity of the run so far: from the
+    /// compressor's start through the pump's run-on, defrosts included;
+    /// after the run the last run's
+    pub run: Option<f64>,
+    /// `run` is of a run in progress, not the last one
+    pub running: bool,
+}
+
+/// A run of the compressor with its run-on: the heat and electricity so far
+#[derive(Debug)]
+struct Run {
+    started: f64,
+    stopped: Option<f64>,
+    /// kW·s
+    heat: f64,
+    /// W·s
+    electricity: f64,
+    /// The meters weren't stale all the time
+    complete: bool,
+}
+
+impl Run {
+    fn cop(&self) -> Option<f64> {
+        (self.complete && self.electricity > 0.0).then(|| self.heat * 1000.0 / self.electricity)
+    }
+}
+
+/// The live COPs, see [`Cops`]. The times are [`Meters::now`].
 #[derive(Debug, Default)]
 pub struct LiveCop {
-    /// (t, W) of the meters together
-    power: Vec<(f64, f64)>,
-    /// (t, kW)
-    heat: Vec<(f64, f64)>,
-    running_since: Option<f64>,
-    /// When the last defrost was seen; `INFINITY` while it lasts
-    defrost: Option<f64>,
+    /// The compressor's last state; `None` until it came
+    compressor: Option<bool>,
+    defrost: bool,
+    /// The meters' power and since when
+    power: Option<(f64, f64)>,
+    /// The last heat value and since when
+    heat: Option<(f64, f64)>,
+    run: Option<Run>,
+    /// The COP of the last finished run
+    last_run: Option<f64>,
 }
 
 impl LiveCop {
-    /// The compressor's state came
+    /// The compressor's state came: a start begins a run (unless the start
+    /// wasn't seen), ending the one before
     pub fn compressor(&mut self, on: bool, t: f64) {
-        match (on, self.running_since) {
-            (true, None) => self.running_since = Some(t),
-            (false, _) => self.running_since = None,
+        match (self.compressor, on) {
+            (Some(false), true) => {
+                // the electricity of the run before, up to now
+                self.power(self.power.map(|(_, w)| w), t);
+                self.finish();
+                self.run = Some(Run {
+                    started: t,
+                    stopped: None,
+                    heat: 0.0,
+                    electricity: 0.0,
+                    complete: self.power.is_some(),
+                });
+            }
+            (Some(true), false) => {
+                if let Some(run) = &mut self.run {
+                    run.stopped = Some(t);
+                }
+            }
             _ => {}
         }
+        self.compressor = Some(on);
     }
 
     /// The heat pump's mode came: whether it defrosts
-    pub fn mode(&mut self, defrost: bool, t: f64) {
-        match (defrost, self.defrost) {
-            (true, _) => self.defrost = Some(f64::INFINITY),
-            (false, Some(f64::INFINITY)) => self.defrost = Some(t),
-            _ => {}
-        }
+    pub fn mode(&mut self, defrost: bool, _t: f64) {
+        self.defrost = defrost;
     }
 
     /// The meters' power came; `None` while one is stale or unknown
     pub fn power(&mut self, watts: Option<f64>, t: f64) {
-        match watts {
-            Some(watts) if self.power.last().is_none_or(|(_, w)| *w != watts) => {
-                self.power.push((t, watts));
-                prune(&mut self.power, t);
-            }
-            Some(_) => {}
-            None => self.power.clear(),
+        if let (Some(run), Some((since, w))) = (&mut self.run, self.power) {
+            run.electricity += w * (t - since.max(run.started)).max(0.0);
         }
-    }
-
-    /// A heat value came (kW): the COP now, if there is one
-    pub fn heat(&mut self, kw: f64, t: f64) -> Option<f64> {
-        self.heat.push((t, kw));
-        prune(&mut self.heat, t);
-        let start = t - COP_WINDOW;
-        if self.running_since.is_none_or(|since| since > start)
-            || self.defrost.is_some_and(|d| d > start)
+        if watts.is_none()
+            && let Some(run) = &mut self.run
         {
-            return None;
+            run.complete = false;
         }
-        let heat = average(&self.heat, start, t)?;
-        let watts = average(&self.power, start, t)?;
-        (watts >= COP_MIN_WATTS).then(|| heat * 1000.0 / watts)
+        self.power = watts.map(|w| (t, w));
     }
-}
 
-/// Drops the samples that ended before the window, keeping the one that
-/// holds at its start
-fn prune(samples: &mut Vec<(f64, f64)>, now: f64) {
-    let start = now - COP_WINDOW;
-    let held = samples.iter().rposition(|(t, _)| *t <= start).unwrap_or(0);
-    samples.drain(..held);
-}
-
-/// The average of `samples` over `from..to`, each held until the next;
-/// unknown if they start more than [`COP_SLACK`] late
-fn average(samples: &[(f64, f64)], from: f64, to: f64) -> Option<f64> {
-    if samples.first()?.0 > from + COP_SLACK {
-        return None;
-    }
-    let mut area = 0.0;
-    for (i, (t, value)) in samples.iter().enumerate() {
-        let end = samples.get(i + 1).map_or(to, |(next, _)| *next).min(to);
-        let begin = t.max(from);
-        if end > begin {
-            area += value * (end - begin);
+    /// A heat value came (kW): the COPs now
+    pub fn heat(&mut self, kw: f64, t: f64) -> Cops {
+        if let (Some(run), Some((since, last))) = (&mut self.run, self.heat) {
+            run.heat += last * (t - since.max(run.started)).max(0.0);
+        }
+        self.heat = Some((t, kw));
+        // the run-on ends
+        if self
+            .run
+            .as_ref()
+            .and_then(|r| r.stopped)
+            .is_some_and(|stopped| kw <= RUN_ON_END_KW || t - stopped >= RUN_ON_MAX)
+        {
+            self.power(self.power.map(|(_, w)| w), t);
+            self.finish();
+        }
+        let watts = self.power.map(|(_, w)| w);
+        let now = match (self.compressor, watts) {
+            (Some(true), Some(w)) if !self.defrost && w >= COP_MIN_WATTS => Some(kw * 1000.0 / w),
+            _ => None,
+        };
+        let run = match &self.run {
+            Some(run) if t - run.started < RUN_MIN_SECONDS => None,
+            Some(run) => {
+                // the electricity up to now, not only to the last power value
+                let pending = self
+                    .power
+                    .map_or(0.0, |(since, w)| w * (t - since.max(run.started)).max(0.0));
+                (run.complete && run.electricity + pending > 0.0)
+                    .then(|| run.heat * 1000.0 / (run.electricity + pending))
+            }
+            None => self.last_run,
+        };
+        Cops {
+            now,
+            run,
+            running: self.run.is_some(),
         }
     }
-    let covered = to - samples[0].0.max(from);
-    (covered > 0.0).then(|| area / covered)
+
+    /// The run so far is over
+    fn finish(&mut self) {
+        if let Some(run) = self.run.take() {
+            self.last_run = run.cop();
+        }
+    }
 }
 
 /// What the meters' values go to
@@ -789,35 +847,52 @@ mod tests {
     }
 
     #[test]
-    fn live_cop() {
+    fn live_cops() {
         let mut cop = LiveCop::default();
+        // the gateway started while it ran: no run
         cop.compressor(true, 0.0);
-        cop.mode(false, 0.0);
-        let mut results = Vec::new();
-        for t in (0..=700).step_by(10) {
-            cop.power(Some(if t % 20 == 0 { 900.0 } else { 1100.0 }), t as f64);
-            results.push(cop.heat(4.0, t as f64));
+        cop.power(Some(1000.0), 0.0);
+        let first = cop.heat(3.0, 10.0);
+        assert_eq!(first.now, Some(3.0));
+        assert_eq!(first.run, None);
+        cop.compressor(false, 20.0);
+        cop.heat(0.0, 30.0);
+        // a run: 10 minutes at 1 kW, the heat rising from 1 to 4 kW
+        cop.power(Some(10.0), 30.0);
+        cop.compressor(true, 100.0);
+        cop.power(Some(1000.0), 100.0);
+        let early = cop.heat(1.0, 130.0);
+        assert_eq!(early.now, Some(1.0));
+        assert_eq!(early.run, None, "too early");
+        let mut last = Cops::default();
+        for (i, t) in (160..=700).step_by(30).enumerate() {
+            last = cop.heat((1.0 + i as f64 * 0.2).min(4.0), t as f64);
         }
-        // not yet running the whole window
-        assert_eq!(results[50], None);
-        let now = results[70].unwrap();
-        assert!((now - 4.0).abs() < 0.01, "{now}");
-        // a defrost: nothing until it is a window ago
-        cop.mode(true, 710.0);
-        assert_eq!(cop.heat(4.0, 720.0), None);
-        cop.mode(false, 900.0);
-        for t in (730..=1490).step_by(10) {
-            assert_eq!(cop.heat(4.0, t as f64), None, "{t}");
-        }
-        assert!(cop.heat(4.0, 1510.0).is_some());
-        // a stale meter
-        cop.power(None, 1520.0);
-        assert_eq!(cop.heat(4.0, 1530.0), None);
-        // the compressor stopped
-        cop.power(Some(1000.0), 1530.0);
-        cop.compressor(false, 1540.0);
-        cop.compressor(true, 1550.0);
-        assert_eq!(cop.heat(4.0, 2100.0), None);
-        assert!(cop.heat(4.0, 2200.0).is_some());
+        assert_eq!(last.now, Some(4.0));
+        let running = last.run.unwrap();
+        assert!(running > 2.0 && running < 4.0, "{running}");
+        // a defrost: no COP now, the run goes on
+        cop.mode(true, 700.0);
+        let defrost = cop.heat(-2.0, 730.0);
+        assert_eq!(defrost.now, None);
+        cop.mode(false, 760.0);
+        // a value counts until the next one: the defrost's -2 kW lowers it
+        let after = cop.heat(4.0, 760.0).run.unwrap();
+        assert!(after < defrost.run.unwrap(), "{after}");
+        // stopped: the run-on adds heat with little electricity
+        cop.compressor(false, 800.0);
+        cop.power(Some(30.0), 800.0);
+        let stopped = cop.heat(2.0, 830.0);
+        assert_eq!(stopped.now, None);
+        let run_on = cop.heat(1.0, 900.0).run.unwrap();
+        let done = cop.heat(0.0, 960.0).run.unwrap();
+        assert!(done > run_on, "{done} {run_on}");
+        // the last run's stays
+        assert_eq!(cop.heat(0.0, 2000.0).run, Some(done));
+        // a stale meter spoils the next run
+        cop.compressor(true, 3000.0);
+        cop.power(None, 3100.0);
+        cop.power(Some(1000.0), 3200.0);
+        assert_eq!(cop.heat(4.0, 3300.0).run, None);
     }
 }

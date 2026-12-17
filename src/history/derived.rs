@@ -123,8 +123,8 @@ pub const DERIVED: &[Derived] = &[
     },
 ];
 
-/// The COP of the last minutes, from the meters' power (see
-/// `meter::LiveCop`): not paired from params
+/// The heat now over the meters' power now (see `meter::LiveCop`): not
+/// paired from params
 pub static COP: Derived = Derived {
     name: "cop",
     label: ("COP", "COP"),
@@ -135,9 +135,24 @@ pub static COP: Derived = Derived {
     condition: None,
 };
 
+/// The COP of the compressor's run so far, or of the last one (see
+/// `meter::LiveCop`): not paired from params
+pub static COP_RUN: Derived = Derived {
+    name: "cop_run",
+    label: ("COP of the run", "COP des Laufs"),
+    unit: None,
+    scale: 2,
+    inputs: &[],
+    formula: |_| f64::NAN,
+    condition: None,
+};
+
+/// The COPs from the meters
+pub static COPS: [&Derived; 2] = [&COP, &COP_RUN];
+
 /// The derived series called `name`
 pub fn by_name(name: &str) -> Option<&'static Derived> {
-    DERIVED.iter().chain([&COP]).find(|d| d.name == name)
+    DERIVED.iter().chain(COPS).find(|d| d.name == name)
 }
 
 /// A param of a device: (device, param ID)

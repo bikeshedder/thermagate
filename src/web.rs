@@ -32,7 +32,7 @@ use crate::{
     config::HttpConfig,
     history::{
         History, HistoryError, Source,
-        derived::{COP, DERIVED},
+        derived::{COPS, DERIVED},
         unix_now,
     },
     model::{string::MultilingualString, unit::Unit, value::Value},
@@ -302,7 +302,7 @@ async fn get_catalog(state: State<AppState>) -> impl IntoResponse {
         pages: state.catalog.pages.clone(),
         derived: DERIVED
             .iter()
-            .chain([&COP])
+            .chain(COPS)
             .map(|d| DerivedInfo {
                 name: d.name,
                 label: MultilingualString {
