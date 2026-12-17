@@ -13,6 +13,7 @@ use heinzel_sdk::{
     Category, Commands, Control, Device as _, DeviceHandle, DynValue, EntityBuilder, EntitySet,
     Info, Numeric, Running, Sensor, Settings, State,
     hass::Component,
+    mqtt::Client,
     vocabulary::{
         BinarySensorDeviceClass, NumberDeviceClass, SensorDeviceClass, StateClass,
         Unit as HassUnit,
@@ -173,6 +174,11 @@ impl Publisher {
         self.entities.lock().unwrap().extend(entities);
         self.derived.lock().unwrap().extend(derived);
         Ok(())
+    }
+
+    /// The MQTT connection, for subscribing (the meters)
+    pub fn client(&self) -> Client {
+        self.handle.client().clone()
     }
 
     /// Publishes a derived value (`heat_power`, …)

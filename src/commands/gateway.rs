@@ -30,6 +30,7 @@ use crate::{
         self, Recorder, Source,
         derived::{self, Derived},
     },
+    meter::{self, Meters},
     model::value::Value,
     mqtt::{self, Publisher},
     selection::{self, Tier},
@@ -311,6 +312,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     );
     let (publisher, commands) = Publisher::start(&config, can.watch_state()).await?;
     let publisher = Arc::new(publisher);
+    let meter_client = publisher.client();
     let (queries_tx, queries_rx) = mpsc::unbounded_channel();
     tokio::spawn(recv_params(
         params.clone(),
@@ -351,6 +353,11 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         queries_tx,
     ));
     tokio::spawn(scanner.clone().start());
+    if !config.meter.is_empty() {
+        info!("Reading {} meter(s) from MQTT", config.meter.len());
+        let meters = Arc::new(tokio::sync::Mutex::new(Meters::new(&config.meter)));
+        tokio::spawn(meter::run(meter_client, meters, MeterSink(params.clone())));
+    }
     if history.is_some() {
         tokio::spawn(read_device_months(params.clone(), catalog.clone()));
     }
@@ -688,11 +695,12 @@ async fn write_param(
     }
 }
 
-/// The device of the derived values in the web API
-fn derived_device() -> web::Device {
+/// A device of values thermagate makes itself (derived values, meters) in
+/// the web API
+fn pseudo_device(name: &str) -> web::Device {
     web::Device {
         id: 0,
-        name: derived::DEVICE.to_owned(),
+        name: name.to_owned(),
     }
 }
 
@@ -702,24 +710,42 @@ impl Params {
     async fn derived(&self, def: &'static Derived, t: i64, value: f64, publisher: &Publisher) {
         self.recorder.derived(def, t, value);
         publisher.publish_derived(def.name, value);
-        let raw = derived::raw(def, value);
+        self.pseudo(derived::DEVICE, def.name, Some(value), def.scale)
+            .await;
+    }
+
+    /// Keeps a value of a pseudo device like a param's value and sends it
+    /// to the web clients; `None` is unknown
+    async fn pseudo(&self, device: &str, name: &str, value: Option<f64>, scale: u32) {
+        let raw = value.map_or(0, |v| (v * 10f64.powi(scale as i32)).round() as i64);
         let received = Param::Value(
-            Some(Value::Dec(Decimal::new(raw, def.scale))),
+            value.map(|_| Value::Dec(Decimal::new(raw, scale))),
             SystemTime::now(),
             (raw.clamp(i16::MIN.into(), i16::MAX.into()) as i16).to_be_bytes(),
         );
-        let name = Intern::from_ref(def.name);
+        let name = Intern::from_ref(name);
         self.values
             .lock()
             .await
-            .entry(derived::DEVICE.to_owned())
+            .entry(device.to_owned())
             .or_default()
             .insert(name, received.clone());
         let _ = self.tx.send(Arc::new(ParamUpdate {
-            device: derived_device(),
+            device: pseudo_device(device),
             param: ParamInfo { id: 0, name },
             value: received,
         }));
+    }
+}
+
+/// The meters' live values go to the device "meter"
+struct MeterSink(Params);
+
+impl meter::Sink for MeterSink {
+    async fn update(&self, values: Vec<(String, Option<f64>, u32)>) {
+        for (name, value, scale) in values {
+            self.0.pseudo(meter::DEVICE, &name, value, scale).await;
+        }
     }
 }
 

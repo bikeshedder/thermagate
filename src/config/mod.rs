@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_with::{DurationSecondsWithFrac, serde_as};
 use thiserror::Error;
 
+use crate::meter::{self, MeterConfig, MeterConfigError};
+
 pub const DEFAULT_CONFIG: &str = include_str!("default.toml");
 
 #[derive(Debug, Deserialize)]
@@ -28,6 +30,9 @@ pub struct Config {
     pub home_assistant: HomeAssistantConfig,
     pub query: QueryConfig,
     pub history: HistoryConfig,
+    /// External electricity meters, read from MQTT
+    #[serde(default)]
+    pub meter: Vec<MeterConfig>,
 }
 
 impl Config {
@@ -50,11 +55,13 @@ impl Config {
         if !outdated.is_empty() {
             return Err(ConfigError::Outdated(outdated));
         }
-        Figment::new()
+        let config: Self = Figment::new()
             .merge(Toml::string(DEFAULT_CONFIG))
             .merge(Toml::string(toml))
             .extract()
-            .map_err(|e| ConfigError::Invalid(Box::new(e)))
+            .map_err(|e| ConfigError::Invalid(Box::new(e)))?;
+        meter::check(&config.meter)?;
+        Ok(config)
     }
 
     /// Checks the config against the system: the history's time zone must
@@ -253,6 +260,8 @@ impl HistoryConfig {
 
 #[derive(Error, Debug)]
 pub enum ConfigError {
+    #[error("Invalid [[meter]]: {0}")]
+    Meter(#[from] MeterConfigError),
     #[error("Cannot read {0}: {1}")]
     Read(String, #[source] std::io::Error),
     #[error(
@@ -305,6 +314,29 @@ mod tests {
     fn unknown_keys() {
         let err = load("[mqtt]\ncolor = \"red\"\n").unwrap_err();
         assert!(matches!(err, ConfigError::Invalid(_)), "{err}");
+    }
+
+    #[test]
+    fn meters() {
+        let config = load(
+            r#"
+            [[meter]]
+            id = "outdoor"
+            measures = ["outdoor_unit"]
+            power = { topic = "ds100/power", unit = "W" }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.meter.len(), 1);
+        assert!(load("").unwrap().meter.is_empty());
+        let invalid = load(
+            r#"
+            [[meter]]
+            id = "outdoor"
+            measures = ["outdoor_unit"]
+            "#,
+        );
+        assert!(matches!(invalid, Err(ConfigError::Meter(_))));
     }
 
     #[test]

@@ -71,3 +71,15 @@ max_skew = 20
 # forever.
 retention_1m = 14
 retention_5m = 365
+
+# External electricity meters, read from MQTT. A meter names the parts of the
+# heat pump it measures and the topics of its power and/or energy readings.
+# With only one of the two, thermagate derives the other. `json` is a JSON
+# pointer into the payload; without it the payload is the number itself.
+#
+# [[meter]]
+# id = "outdoor"
+# measures = ["outdoor_unit"]   # outdoor_unit, indoor_unit, backup_heater
+# power = { topic = "ds100/power", unit = "W" }        # W or kW
+# energy = { topic = "ds100/energy", unit = "kWh" }    # Wh or kWh
+# # power = { topic = "tasmota/tele/meter/SENSOR", unit = "W", json = "/ENERGY/Power" }

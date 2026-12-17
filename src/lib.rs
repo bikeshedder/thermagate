@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod commands;
 pub mod config;
 pub mod history;
+pub mod meter;
 pub mod model;
 pub mod mqtt;
 pub mod selection;

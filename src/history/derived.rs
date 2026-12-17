@@ -83,6 +83,21 @@ pub const DERIVED: &[Derived] = &[
         condition: None,
     },
     Derived {
+        name: "heat_power_phx",
+        label: ("Heat output heat pump", "Heizleistung Wärmepumpe"),
+        unit: Unit::KiloWatt,
+        scale: 3,
+        // after the plate heat exchanger, before the backup heater: what
+        // the compressor made
+        inputs: &[
+            (Device::HG1, "volume_flow"),
+            (Device::HG1, "feed_temp_phx"),
+            (Device::HG1, "return_flow_temp"),
+        ],
+        formula: heat_power,
+        condition: None,
+    },
+    Derived {
         name: "feed_deviation",
         label: ("Supply deviation", "Abweichung Vorlauf"),
         unit: Unit::Kelvin,
@@ -269,7 +284,10 @@ mod tests {
         let queried = [ids.feed, ids.ret, ids.flow].into_iter().collect();
         let (pairer, disabled) = Pairer::new(catalog, &queried);
         let names: Vec<_> = disabled.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["feed_deviation", "hc2_feed_deviation"]);
+        assert_eq!(
+            names,
+            ["heat_power_phx", "feed_deviation", "hc2_feed_deviation"]
+        );
         (pairer, ids)
     }
 

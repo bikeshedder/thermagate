@@ -115,6 +115,22 @@ The history is made to run for years from a Raspberry Pi's SD card. Samples are 
 - The system's logging writes more than thermagate: make the journal volatile (`Storage=volatile` in `/etc/systemd/journald.conf`) or limit it, and keep `[log] level = "info"`.
 - Without a real-time clock the Pi starts with an old time: nothing is recorded until the clock is past 2026-01-01.
 
+## Electricity meter
+
+The RoCon knows only an estimate of the electricity it uses. An external meter that publishes to MQTT (a Shelly, a Tasmota plug, a DS100 with a reader, …) gives the real figure. Add one `[[meter]]` block per meter:
+
+```toml
+[[meter]]
+id = "outdoor"                  # a–z, 0–9 and _
+measures = ["outdoor_unit"]     # outdoor_unit, indoor_unit, backup_heater
+power = { topic = "ds100/power", unit = "W" }        # W or kW
+energy = { topic = "ds100/energy", unit = "kWh" }    # Wh or kWh
+```
+
+A meter needs `power`, `energy` or both; thermagate derives the missing one, the power from the steps of the counter (over at least 30 s) or the energy by adding up the power since the start. A payload is either the number itself or JSON: `json` is a JSON pointer to the number, e.g. `json = "/ENERGY/Power"`. A meter that sends nothing for two minutes is unknown.
+
+The live values show under the device `meter`: `power` (W) and `energy` (kWh) of all meters together, and with more than one meter each meter's `<id>_power`. `measures` says which parts of the heat pump a meter covers, so a meter on the outdoor unit alone is not compared with the heat output of the backup heater.
+
 ## Home Assistant
 
 thermagate announces itself and every CAN device with published params as Home Assistant devices (MQTT device discovery). It is configured in `[home_assistant]`; every key is optional:
