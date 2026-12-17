@@ -10,7 +10,7 @@
 use std::{collections::HashSet, fmt, sync::Arc, time::Duration};
 
 use heinzel_sdk::mqtt::{Client, QoS, Subscription};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use thiserror::Error;
 use tokio::{sync::Mutex, time::Instant};
@@ -23,7 +23,7 @@ pub const STALE: f64 = 120.0;
 const MIN_POWER_SPAN: f64 = 30.0;
 
 /// A part of the heat pump a meter can measure
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Part {
     OutdoorUnit,
@@ -295,6 +295,11 @@ pub struct Meter {
 /// The pseudo device of the meters' live values
 pub const DEVICE: &str = "meter";
 
+/// The device of a meter's history series: `power` (W) and `energy` (Wh)
+pub fn series_device(id: &str) -> String {
+    format!("meter_{id}")
+}
+
 /// The meters, read by [`run`]
 pub struct Meters {
     pub meters: Vec<Meter>,
@@ -302,12 +307,18 @@ pub struct Meters {
 }
 
 impl Meters {
-    pub fn new(configs: &[MeterConfig]) -> Self {
+    /// The meters of `configs`; `counter` gives where the counter of a
+    /// meter without one of its own goes on from (Wh, recorded before)
+    pub fn new(configs: &[MeterConfig], counter: impl Fn(&str) -> Option<f64>) -> Self {
         Self {
             meters: configs
                 .iter()
                 .map(|config| Meter {
-                    reading: Reading::new(config.power.is_some(), config.energy.is_some(), None),
+                    reading: Reading::new(
+                        config.power.is_some(),
+                        config.energy.is_some(),
+                        counter(&config.id),
+                    ),
                     config: config.clone(),
                 })
                 .collect(),
@@ -364,6 +375,9 @@ impl Meters {
 pub trait Sink: Send + Sync + 'static {
     /// The live values changed (see [`Meters::values`])
     fn update(&self, values: Vec<(String, Option<f64>, u32)>) -> impl Future<Output = ()> + Send;
+
+    /// A meter (`id`) read: its power (W) and counter (Wh), for the history
+    fn record(&self, id: &str, watts: Option<f64>, watt_hours: Option<f64>);
 }
 
 /// Which value of a meter a topic carries
@@ -436,6 +450,13 @@ pub async fn run(client: Client, meters: Arc<Mutex<Meters>>, sink: impl Sink) {
                 match kind {
                     Kind::Power(unit) => meter.reading.power(unit.watts(value), now, retained),
                     Kind::Energy(unit) => meter.reading.energy(unit.watt_hours(value), now, retained),
+                }
+                if !retained {
+                    sink.record(
+                        &meter.config.id,
+                        meter.reading.watts(now),
+                        meter.reading.watt_hours(now),
+                    );
                 }
             }
             _ = tick.tick() => {}
@@ -591,7 +612,7 @@ mod tests {
         heater.id = "heater".into();
         heater.measures = vec![Part::BackupHeater];
         heater.energy = None;
-        let mut meters = Meters::new(&[outdoor, heater]);
+        let mut meters = Meters::new(&[outdoor, heater], |_| None);
         assert_eq!(meters.parts(), vec![Part::OutdoorUnit, Part::BackupHeater]);
         let now = meters.now();
         meters.meters[0].reading.power(800.0, now, true);
@@ -610,6 +631,8 @@ mod tests {
         async fn update(&self, values: Vec<(String, Option<f64>, u32)>) {
             let _ = self.0.send(values);
         }
+
+        fn record(&self, _: &str, _: Option<f64>, _: Option<f64>) {}
     }
 
     fn value(values: &[(String, Option<f64>, u32)], name: &str) -> Option<f64> {
@@ -634,7 +657,7 @@ mod tests {
             energy = { topic = "ds100/energy", unit = "kWh" }
             "#,
         );
-        let meters = Arc::new(Mutex::new(Meters::new(&[config])));
+        let meters = Arc::new(Mutex::new(Meters::new(&[config], |_| None)));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let client = broker.connect(&Options::new("thermagate", "memory"));
         tokio::spawn(run(client, meters, Collect(tx)));

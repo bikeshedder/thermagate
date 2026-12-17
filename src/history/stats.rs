@@ -80,6 +80,67 @@ pub fn counter_delta(values: &[i64]) -> Option<i64> {
     Some(delta)
 }
 
+/// The steps of a meter's counter: (from, to, rise) between each two
+/// values (sorted by time). No u16 wrap: a drop means the meter was reset
+/// or replaced, and that step counts nothing.
+pub fn meter_steps(values: &[(i64, i64)]) -> Vec<(i64, i64, i64)> {
+    values
+        .windows(2)
+        .map(|w| (w[0].0, w[1].0, (w[1].1 - w[0].1).max(0)))
+        .collect()
+}
+
+/// The runs of a timeline: (from, to, state, the state before)
+pub fn runs(timeline: &Timeline) -> Vec<(i64, i64, State, State)> {
+    let mut runs = Vec::new();
+    let (mut state, mut since, mut before) = (timeline.initial, timeline.from, None);
+    for (t, next) in &timeline.changes {
+        runs.push((since, *t, state, before));
+        (before, state, since) = (state, *next, *t);
+    }
+    if timeline.to > since {
+        runs.push((since, timeline.to, state, before));
+    }
+    runs
+}
+
+/// Spreads `amount`, which accrued evenly over `from..to`, over the runs:
+/// each run's share goes to `add`, with its state and the one before; the
+/// share outside all runs to `add` with unknown states.
+pub fn spread(
+    runs: &[(i64, i64, State, State)],
+    from: i64,
+    to: i64,
+    amount: f64,
+    mut add: impl FnMut(State, State, f64),
+) {
+    if to <= from {
+        // a point: the run it falls into
+        let run = runs.iter().find(|(a, b, ..)| *a <= from && from < *b);
+        add(run.and_then(|r| r.2), run.and_then(|r| r.3), amount);
+        return;
+    }
+    let mut covered = 0;
+    for (a, b, state, before) in runs {
+        let overlap = to.min(*b) - from.max(*a);
+        if overlap > 0 {
+            covered += overlap;
+            add(
+                *state,
+                *before,
+                amount * overlap as f64 / (to - from) as f64,
+            );
+        }
+    }
+    if covered < to - from {
+        add(
+            None,
+            None,
+            amount * (to - from - covered) as f64 / (to - from) as f64,
+        );
+    }
+}
+
 /// The energy (in units × hours) of power buckets of `len` seconds: each
 /// bucket's average held for its length. Time without buckets counts 0;
 /// no buckets at all: unknown.
@@ -161,6 +222,39 @@ mod tests {
         );
         assert_eq!(t.on(|v| v == 3).starts, 2);
         assert_eq!(t.on(|v| v == 3).seconds, 10);
+    }
+
+    #[test]
+    fn meter_steps_drop_to_zero() {
+        assert_eq!(meter_steps(&[(0, 100)]), []);
+        assert_eq!(
+            meter_steps(&[(0, 65530), (60, 65600), (120, 10), (180, 30)]),
+            [(0, 60, 70), (60, 120, 0), (120, 180, 20)]
+        );
+    }
+
+    #[test]
+    fn spreads_over_runs() {
+        let tl = timeline(Some(1), &[(100, Some(3)), (200, Some(1)), (300, None)]);
+        let runs = super::runs(&Timeline { to: 400, ..tl });
+        assert_eq!(
+            runs,
+            [
+                (0, 100, Some(1), None),
+                (100, 200, Some(3), Some(1)),
+                (200, 300, Some(1), Some(3)),
+                (300, 400, None, Some(1)),
+            ]
+        );
+        let mut got = Vec::new();
+        spread(&runs, 50, 150, 10.0, |s, b, a| got.push((s, b, a)));
+        assert_eq!(got, [(Some(1), None, 5.0), (Some(3), Some(1), 5.0)]);
+        got.clear();
+        spread(&runs, 350, 450, 4.0, |s, b, a| got.push((s, b, a)));
+        assert_eq!(got, [(None, Some(1), 2.0), (None, None, 2.0)]);
+        got.clear();
+        spread(&runs, 150, 150, 1.0, |s, b, a| got.push((s, b, a)));
+        assert_eq!(got, [(Some(3), Some(1), 1.0)]);
     }
 
     #[test]

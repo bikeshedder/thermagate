@@ -67,7 +67,9 @@ history: see "Upgrading from thermagate 0.2" in the README.
 
 - External electricity meters, read from MQTT (`[[meter]]`): power and
   counter, either derived from the other, as live values of the device
-  `meter`.
+  `meter`. The history keeps them; the summaries (`electricity`) split the
+  electricity and heat by mode, with a COP for heating, hot water and
+  cooling (a defrost counted in the mode it interrupted).
 - The heat output of the heat pump alone (`heat_power_phx`), measured after
   the plate heat exchanger, before the backup heater.
 - Jump to a page or a parameter from the search in the top bar (Ctrl+K / ⌘K):

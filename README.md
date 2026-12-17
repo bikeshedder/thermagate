@@ -102,7 +102,7 @@ The web API serves it (times in unix seconds; `from` and `to` default to the las
 |---|---|
 | `GET /api/v1/history/series?device=hg1&param=outside_temp,return_flow_temp` | `[t, avg, min, max]` per bucket; `device=derived` for the derived values; `step=60\|300\|3600` picks the bucket length |
 | `GET /api/v1/history/states?device=hg1&param=mode` | the state at `from` and each change |
-| `GET /api/v1/history/summary` | compressor run time, starts and current run, defrosts, hot water cycles, counter deltas, COP, backup heater and estimated heat (kWh), outside temperature, delta T |
+| `GET /api/v1/history/summary` | compressor run time, starts and current run, defrosts, hot water cycles, counter deltas, COP, backup heater and estimated heat (kWh), outside temperature, delta T; with a meter its electricity and the heat by mode and the COPs (`electricity`) |
 | `GET /api/v1/history/daily` | the same per local day |
 | `GET /api/v1/history/months` | the heat pump's monthly statistics |
 | `GET /api/v1/settings_log?device=hc1&param=max_feed_temp` | settings changes, newest first |
@@ -127,7 +127,7 @@ power = { topic = "ds100/power", unit = "W" }        # W or kW
 energy = { topic = "ds100/energy", unit = "kWh" }    # Wh or kWh
 ```
 
-A meter needs `power`, `energy` or both; thermagate derives the missing one, the power from the steps of the counter (over at least 30 s) or the energy by adding up the power since the start. A payload is either the number itself or JSON: `json` is a JSON pointer to the number, e.g. `json = "/ENERGY/Power"`. A meter that sends nothing for two minutes is unknown.
+A meter needs `power`, `energy` or both; thermagate derives the missing one, the power from the steps of the counter (over at least 30 s) or the energy by adding up the power since the start. A payload is either the number itself or JSON: `json` is a JSON pointer to the number, e.g. `json = "/ENERGY/Power"`. A meter that sends nothing for two minutes is unknown. The history keeps each meter's power and counter (`meter_<id>`); the summaries split its electricity by the heat pump's mode, a defrost counted toward the heating or hot water it interrupted in that mode's COP.
 
 The live values show under the device `meter`: `power` (W) and `energy` (kWh) of all meters together, and with more than one meter each meter's `<id>_power`. `measures` says which parts of the heat pump a meter covers, so a meter on the outdoor unit alone is not compared with the heat output of the backup heater.
 

@@ -420,7 +420,9 @@ fn hass_unit(unit: Unit, write: bool) -> (HassUnit, Option<StateClass>, Option<S
             None,
             Some(SensorDeviceClass::TemperatureDelta),
         ),
+        Unit::Watt => (UnitOfPower::Watt.into(), None, None),
         Unit::KiloWatt => (UnitOfPower::KiloWatt.into(), None, None),
+        Unit::WattHours => (UnitOfEnergy::WattHour.into(), None, None),
         Unit::KiloWattHours => (UnitOfEnergy::KiloWattHour.into(), None, None),
         Unit::LitersPerHour => (UnitOfVolumeFlowRate::CubicMetersPerHour.into(), None, None),
         // The unit implies no device class.

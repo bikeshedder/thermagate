@@ -29,6 +29,7 @@ use crate::{
         param::{Param, ParamType},
     },
     config::HistoryConfig,
+    meter,
 };
 
 /// How long a write's or a bus `SET`'s source waits for the change
@@ -56,7 +57,23 @@ pub(super) struct Writer {
     tz: TimeZone,
     /// The local day the retention last ran
     retention_day: Option<Date>,
+    /// Per meter counter series
+    meters: HashMap<i64, MeterCounter>,
 }
+
+/// A meter's counter: written at most once a minute
+#[derive(Default)]
+struct MeterCounter {
+    /// When it was written last
+    written: Option<i64>,
+    /// The newest value not written yet
+    latest: Option<(i64, i64)>,
+    /// The newest value
+    last: Option<i64>,
+}
+
+/// How often a meter's counter is written at most, in seconds
+const METER_COUNTER_INTERVAL: i64 = 60;
 
 impl Writer {
     #[allow(clippy::too_many_arguments)]
@@ -94,6 +111,7 @@ impl Writer {
             retention_5m: i64::from(config.retention_5m) * 86400,
             tz,
             retention_day: None,
+            meters: HashMap::new(),
         })
     }
 
@@ -114,6 +132,12 @@ impl Writer {
                     t,
                 }) => self.sample(device, param, data, t),
                 Ok(Event::Derived { def, t, value }) => self.derived(def, t, value),
+                Ok(Event::Meter {
+                    id,
+                    t,
+                    watts,
+                    watt_hours,
+                }) => self.meter(&id, t, watts, watt_hours),
                 Ok(Event::Attribute {
                     device,
                     param,
@@ -151,6 +175,14 @@ impl Writer {
 
     fn shutdown(&mut self) {
         let now = unix_now();
+        {
+            let mut buffer = self.buffer.write().expect("history buffer");
+            for (series, counter) in &mut self.meters {
+                if let Some((t, raw)) = counter.latest.take() {
+                    buffer.counter(*series, t, raw);
+                }
+            }
+        }
         self.buffer.write().expect("history buffer").close_all();
         self.flush(now);
         if let Err(e) = self.db.close_states(now) {
@@ -273,6 +305,47 @@ impl Writer {
                 derived::raw(def, value),
             );
         }
+    }
+
+    fn meter(&mut self, id: &str, t: i64, watts: Option<f64>, watt_hours: Option<f64>) {
+        if t < PLAUSIBLE_TIME {
+            return;
+        }
+        let device = meter::series_device(id);
+        if let Some(watts) = watts
+            && let Some(series) = self.series_id(&device, "power")
+        {
+            self.buffer
+                .write()
+                .expect("history buffer")
+                .sample(series, t, watts.round() as i64);
+        }
+        let Some(raw) = watt_hours.map(|wh| wh.round() as i64) else {
+            return;
+        };
+        let Some(series) = self.series_id(&device, "energy") else {
+            return;
+        };
+        let counter = self.meters.entry(series).or_default();
+        if let Some(last) = counter.last
+            && raw < last
+        {
+            warn!("Meter {id}: the counter went back from {last} to {raw} Wh (reset or replaced?)");
+        }
+        counter.last = Some(raw);
+        if counter
+            .written
+            .is_some_and(|written| t - written < METER_COUNTER_INTERVAL)
+        {
+            counter.latest = Some((t, raw));
+            return;
+        }
+        counter.written = Some(t);
+        counter.latest = None;
+        self.buffer
+            .write()
+            .expect("history buffer")
+            .counter(series, t, raw);
     }
 
     fn month_word(&mut self, param: &Param, data: [u8; 2], t: i64) {
@@ -405,6 +478,42 @@ mod tests {
         // a missing value is no change
         set(&mut w, 0x8000, T + 6);
         assert_eq!(log(&w).len(), 4);
+    }
+
+    #[test]
+    fn meter_counter_once_a_minute() {
+        let mut w = writer(&[]);
+        w.meter("outdoor", T, Some(812.4), Some(1000.0));
+        w.meter("outdoor", T + 30, Some(800.0), Some(1005.0));
+        w.meter("outdoor", T + 61, None, Some(1010.0));
+        w.meter("outdoor", T + 70, None, Some(1012.0));
+        let counters = |w: &Writer| -> Vec<(i64, i64)> {
+            w.buffer
+                .read()
+                .unwrap()
+                .pending
+                .counters
+                .iter()
+                .map(|(t, _, raw)| (*t, *raw))
+                .collect()
+        };
+        assert_eq!(counters(&w), [(T, 1000), (T + 61, 1010)]);
+        w.shutdown();
+        let written: Vec<(i64, i64)> =
+            w.db.conn()
+                .prepare("SELECT t, raw FROM counters ORDER BY t")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+        // the newest value at the shutdown
+        assert_eq!(written, [(T, 1000), (T + 61, 1010), (T + 70, 1012)]);
+        let power: i64 =
+            w.db.conn()
+                .query_row("SELECT max FROM samples_1h", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(power, 812);
     }
 
     #[test]

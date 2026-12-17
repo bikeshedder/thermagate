@@ -9,6 +9,12 @@ pub enum Unit {
     #[serde(rename = "K")]
     #[strum(message = "K")]
     Kelvin,
+    #[serde(rename = "W")]
+    #[strum(message = "W")]
+    Watt,
+    #[serde(rename = "Wh")]
+    #[strum(message = "Wh")]
+    WattHours,
     #[serde(rename = "kW")]
     #[strum(message = "kW")]
     KiloWatt,

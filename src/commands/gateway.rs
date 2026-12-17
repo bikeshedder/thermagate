@@ -355,7 +355,22 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
     tokio::spawn(scanner.clone().start());
     if !config.meter.is_empty() {
         info!("Reading {} meter(s) from MQTT", config.meter.len());
-        let meters = Arc::new(tokio::sync::Mutex::new(Meters::new(&config.meter)));
+        // a counter made from the power goes on where it stopped
+        let mut counters = HashMap::new();
+        if let Some(history) = &history {
+            for m in config.meter.iter().filter(|m| m.energy.is_none()) {
+                let device = meter::series_device(&m.id);
+                match history.last_counter(&device, "energy").await {
+                    Ok(Some(wh)) => {
+                        counters.insert(m.id.clone(), wh as f64);
+                    }
+                    Ok(None) => {}
+                    Err(e) => warn!("Meter {}: can't read its last counter: {e}", m.id),
+                }
+            }
+        }
+        let meters = Meters::new(&config.meter, |id| counters.get(id).copied());
+        let meters = Arc::new(tokio::sync::Mutex::new(meters));
         tokio::spawn(meter::run(meter_client, meters, MeterSink(params.clone())));
     }
     if history.is_some() {
@@ -738,7 +753,8 @@ impl Params {
     }
 }
 
-/// The meters' live values go to the device "meter"
+/// The meters' live values go to the device "meter", their readings to the
+/// history
 struct MeterSink(Params);
 
 impl meter::Sink for MeterSink {
@@ -746,6 +762,10 @@ impl meter::Sink for MeterSink {
         for (name, value, scale) in values {
             self.0.pseudo(meter::DEVICE, &name, value, scale).await;
         }
+    }
+
+    fn record(&self, id: &str, watts: Option<f64>, watt_hours: Option<f64>) {
+        self.0.recorder.meter(id, watts, watt_hours);
     }
 }
 

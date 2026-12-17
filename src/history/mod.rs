@@ -180,6 +180,13 @@ enum Event {
         data: [u8; 2],
         t: i64,
     },
+    /// A meter's power (W) and counter (Wh)
+    Meter {
+        id: String,
+        t: i64,
+        watts: Option<f64>,
+        watt_hours: Option<f64>,
+    },
     /// The next change of a setting comes from `source`
     Attribute {
         device: Device,
@@ -216,6 +223,16 @@ impl Recorder {
     /// A derived value (see `derived::Pairer`) came out as `value` at `t`
     pub fn derived(&self, def: &'static derived::Derived, t: i64, value: f64) {
         self.send(Event::Derived { def, t, value });
+    }
+
+    /// The meter `id` read `watts` and `watt_hours`
+    pub fn meter(&self, id: &str, watts: Option<f64>, watt_hours: Option<f64>) {
+        self.send(Event::Meter {
+            id: id.to_owned(),
+            t: unix_now(),
+            watts,
+            watt_hours,
+        });
     }
 
     /// The next change of `param` of `device` comes from `source`
@@ -289,7 +306,14 @@ pub fn start(config: &Config, catalog: Arc<Catalog>) -> Result<(Recorder, Histor
         i64::from(history.retention_1m) * 86400,
         i64::from(history.retention_5m) * 86400,
     ];
-    let history = History::new(&history.path, buffer, catalog, tz, retention)?;
+    let history = History::new(
+        &history.path,
+        buffer,
+        catalog,
+        tz,
+        retention,
+        config.meter.clone(),
+    )?;
     Ok((
         Recorder {
             tx: Some(tx),

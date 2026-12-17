@@ -17,7 +17,7 @@ use super::{
     buffer::{Acc, Bucket, Buffer, State, TIERS},
     db::{SAMPLE_TABLES, configure},
     derived, scale,
-    stats::{MinAvgMax, Timeline, counter_delta, energy, min_avg_max},
+    stats::{MinAvgMax, Timeline, counter_delta, energy, meter_steps, min_avg_max, runs, spread},
     unix_now, value_of,
 };
 use crate::{
@@ -25,6 +25,7 @@ use crate::{
         Catalog,
         param::{Param, ParamType},
     },
+    meter::{self, MeterConfig, Part},
     model::{unit::Unit, value::Value},
 };
 
@@ -44,7 +45,11 @@ const MODE: (&str, &str) = ("hg1", "mode");
 const OUTSIDE: (&str, &str) = ("hg1", "outside_temp");
 const BACKUP_HEATER: (&str, &str) = ("hg1", "buh_current_output");
 const HEAT_POWER: (&str, &str) = (derived::DEVICE, "heat_power");
+const HEAT_POWER_PHX: (&str, &str) = (derived::DEVICE, "heat_power_phx");
 const DELTA_T: (&str, &str) = (derived::DEVICE, "delta_t");
+
+/// Below this many kWh of electricity a COP isn't worth showing
+const MIN_COP_KWH: f64 = 0.5;
 const HEAT: &str = "energy_hp_total";
 const ELECTRICAL: &str = "energy_electrical";
 const COUNTERS: &[&str] = &[
@@ -68,6 +73,7 @@ pub struct History {
     tz: TimeZone,
     /// How long each tier is kept, in seconds
     retention: [i64; 3],
+    meters: Arc<Vec<MeterConfig>>,
 }
 
 /// A series' buckets: `[t, avg, min, max]`
@@ -124,6 +130,115 @@ pub struct Summary {
     pub heat_estimate: Option<f64>,
     pub outside_temp: Option<MinAvgMax>,
     pub delta_t: Option<MinAvgMax>,
+    /// From the meters, if there are any
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub electricity: Option<Electricity>,
+}
+
+/// The metered electricity of a range, and the heat it made
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Electricity {
+    /// The parts of the heat pump the meters measure
+    pub parts: Vec<Part>,
+    /// The parts they don't
+    pub missing: Vec<Part>,
+    /// kWh of all meters; unknown while one of them has no values
+    pub total: Option<f64>,
+    /// `total` by the heat pump's mode
+    pub by_mode: ByMode,
+    /// kWh of heat: after the backup heater if it is metered, else after
+    /// the plate heat exchanger (the compressor's)
+    pub heat: Option<f64>,
+    pub heat_by_mode: ByMode,
+    /// heat ÷ total, defrosts included
+    pub cop: Option<f64>,
+    /// Each defrost counted in the mode it interrupted
+    pub cop_by_mode: CopByMode,
+}
+
+/// kWh by the heat pump's mode. Every other mode is standby; unknown is
+/// while thermagate didn't know the mode.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ByMode {
+    pub heating: f64,
+    pub hot_water: f64,
+    pub cooling: f64,
+    pub defrost: f64,
+    pub standby: f64,
+    pub unknown: f64,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopByMode {
+    pub heating: Option<f64>,
+    pub hot_water: Option<f64>,
+    pub cooling: Option<f64>,
+}
+
+/// Where a share of electricity or heat goes
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModeBucket {
+    Heating,
+    HotWater,
+    Cooling,
+    /// With the mode it interrupted, if that was one of the three above
+    Defrost(Option<usize>),
+    Standby,
+    Unknown,
+}
+
+/// Adds up kWh by mode; a defrost also into the mode it interrupted
+#[derive(Debug, Default)]
+struct ModeSums {
+    by_mode: ByMode,
+    /// heating, hot water, cooling, each with its defrosts
+    with_defrosts: [f64; 3],
+}
+
+impl ModeSums {
+    fn add(&mut self, bucket: ModeBucket, kwh: f64) {
+        let m = &mut self.by_mode;
+        match bucket {
+            ModeBucket::Heating => m.heating += kwh,
+            ModeBucket::HotWater => m.hot_water += kwh,
+            ModeBucket::Cooling => m.cooling += kwh,
+            ModeBucket::Defrost(_) => m.defrost += kwh,
+            ModeBucket::Standby => m.standby += kwh,
+            ModeBucket::Unknown => m.unknown += kwh,
+        }
+        match bucket {
+            ModeBucket::Heating => self.with_defrosts[0] += kwh,
+            ModeBucket::HotWater => self.with_defrosts[1] += kwh,
+            ModeBucket::Cooling => self.with_defrosts[2] += kwh,
+            ModeBucket::Defrost(Some(i)) => self.with_defrosts[i] += kwh,
+            _ => {}
+        }
+    }
+
+    fn rounded(&self) -> ByMode {
+        let m = &self.by_mode;
+        ByMode {
+            heating: round3(m.heating),
+            hot_water: round3(m.hot_water),
+            cooling: round3(m.cooling),
+            defrost: round3(m.defrost),
+            standby: round3(m.standby),
+            unknown: round3(m.unknown),
+        }
+    }
+}
+
+fn round3(v: f64) -> f64 {
+    // an empty sum is -0.0
+    (v * 1000.0).round() / 1000.0 + 0.0
+}
+
+/// heat ÷ electricity, with enough electricity
+fn cop(heat: f64, electricity: f64) -> Option<f64> {
+    (electricity >= MIN_COP_KWH).then(|| (heat / electricity * 100.0).round() / 100.0)
 }
 
 /// The statistics of a local day
@@ -161,6 +276,7 @@ struct Ctx<'a> {
     buffer: &'a Buffer,
     catalog: &'a Catalog,
     retention: [i64; 3],
+    meters: &'a [MeterConfig],
     now: i64,
 }
 
@@ -171,6 +287,7 @@ impl History {
         catalog: Arc<Catalog>,
         tz: TimeZone,
         retention: [i64; 2],
+        meters: Vec<MeterConfig>,
     ) -> Result<Self, HistoryError> {
         let mut config = PoolConfig::new(path);
         config.pool = Some(PoolSize::new(2));
@@ -183,7 +300,25 @@ impl History {
             catalog,
             tz,
             retention: [retention[0], retention[1], i64::MAX],
+            meters: Arc::new(meters),
         })
+    }
+
+    /// The newest value of a counter
+    pub async fn last_counter(
+        &self,
+        device: &str,
+        param: &str,
+    ) -> Result<Option<i64>, HistoryError> {
+        let (device, param) = (device.to_owned(), param.to_owned());
+        self.with(move |ctx, _| match ctx.series_id(&device, &param)? {
+            Some(id) => Ok(ctx
+                .counter_rows(id, ctx.now, ctx.now)?
+                .last()
+                .map(|(_, raw)| *raw)),
+            None => Ok(None),
+        })
+        .await
     }
 
     /// Runs `f` on a pooled connection while the buffer can't be flushed: what
@@ -202,6 +337,7 @@ impl History {
         let catalog = self.catalog.clone();
         let tz = self.tz.clone();
         let retention = self.retention;
+        let meters = self.meters.clone();
         conn.interact(move |conn| {
             configure(conn)?;
             conn.execute_batch("PRAGMA query_only = 1")?;
@@ -211,6 +347,7 @@ impl History {
                 buffer: &buffer,
                 catalog: &catalog,
                 retention,
+                meters: &meters,
                 now: unix_now(),
             };
             f(&ctx, &tz)
@@ -420,6 +557,13 @@ impl Ctx<'_> {
         if device == derived::DEVICE {
             return derived::by_name(param).map(|d| (Some(d.unit), d.scale));
         }
+        if device.starts_with("meter_") {
+            return match param {
+                "power" => Some((Some(Unit::Watt), 0)),
+                "energy" => Some((Some(Unit::WattHours), 0)),
+                _ => None,
+            };
+        }
         self.catalog
             .param_by_name(param)
             .map(|p| (p.unit(), scale(p)))
@@ -527,6 +671,15 @@ impl Ctx<'_> {
     /// The values of a counter: the one at `from` (if known), then each in
     /// `from..=to`
     fn counter_values(&self, series: i64, from: i64, to: i64) -> rusqlite::Result<Vec<i64>> {
+        Ok(self
+            .counter_rows(series, from, to)?
+            .into_iter()
+            .map(|(_, raw)| raw)
+            .collect())
+    }
+
+    /// `counter_values` with their times
+    fn counter_rows(&self, series: i64, from: i64, to: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
         let mut rows: Vec<(i64, i64)> = Vec::new();
         let initial = self
             .conn
@@ -548,7 +701,121 @@ impl Ctx<'_> {
         rows.sort_by_key(|(t, _)| *t);
         // the last value at or before `from` starts it
         let start = rows.iter().rposition(|(t, _)| *t <= from).unwrap_or(0);
-        Ok(rows[start..].iter().map(|(_, raw)| *raw).collect())
+        rows.drain(..start);
+        Ok(rows)
+    }
+
+    /// The metered electricity in `from..to` and the heat, by mode
+    fn electricity(&self, from: i64, to: i64) -> rusqlite::Result<Option<Electricity>> {
+        if self.meters.is_empty() {
+            return Ok(None);
+        }
+        let to_now = to.min(self.now);
+        let parts: Vec<Part> = Part::ALL
+            .into_iter()
+            .filter(|part| self.meters.iter().any(|m| m.measures.contains(part)))
+            .collect();
+        let missing = Part::ALL
+            .into_iter()
+            .filter(|part| !parts.contains(part))
+            .collect();
+
+        // the counters' steps, in kWh
+        let mut steps = Vec::new();
+        let mut all_known = true;
+        for config in self.meters.iter() {
+            let rows = match self.series_id(&meter::series_device(&config.id), "energy")? {
+                Some(id) => self.counter_rows(id, from, to_now)?,
+                None => Vec::new(),
+            };
+            all_known &= !rows.is_empty();
+            steps.extend(
+                meter_steps(&rows)
+                    .into_iter()
+                    .map(|(a, b, wh)| (a, b, wh as f64 / 1000.0)),
+            );
+        }
+
+        // the heat, as kWh per bucket
+        let heat_series = if parts.contains(&Part::BackupHeater) {
+            HEAT_POWER
+        } else {
+            HEAT_POWER_PHX
+        };
+        let tier = self.tier(from, to);
+        let len = TIERS[tier];
+        let heat_scale = derived::by_name(heat_series.1).map_or(0, |d| d.scale);
+        let heat: Vec<(i64, i64, f64)> = match self.series_id(heat_series.0, heat_series.1)? {
+            Some(id) => self
+                .buckets(tier, id, from, to)?
+                .iter()
+                .filter_map(|b| {
+                    energy(std::slice::from_ref(b), len, heat_scale).map(|e| (b.t, b.t + len, e))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+
+        // the modes over everything the steps cover, and what came before
+        let earliest = steps.iter().map(|s| s.0).min().unwrap_or(from).min(from);
+        let runs = match self.series_id(MODE.0, MODE.1)? {
+            Some(id) => runs(&self.timeline(id, earliest - LOOKBACK, to_now)?),
+            None => Vec::new(),
+        };
+        let code = |code| self.enum_value(MODE.1, code);
+        let [heating, hot_water, cooling, defrost] =
+            ["Heating", "HotWater", "Cooling", "Defrost"].map(code);
+        let mode_of = |state: Option<i64>| -> Option<usize> {
+            let state = state?;
+            [heating, hot_water, cooling]
+                .iter()
+                .position(|v| *v == Some(state))
+        };
+        let bucket = |state: Option<i64>, before: Option<i64>| match state {
+            None => ModeBucket::Unknown,
+            Some(s) if Some(s) == defrost => ModeBucket::Defrost(mode_of(before)),
+            s => match mode_of(s) {
+                Some(0) => ModeBucket::Heating,
+                Some(1) => ModeBucket::HotWater,
+                Some(2) => ModeBucket::Cooling,
+                _ => ModeBucket::Standby,
+            },
+        };
+
+        let mut electricity = ModeSums::default();
+        for (a, b, kwh) in &steps {
+            spread(&runs, *a, *b, *kwh, |s, before, share| {
+                electricity.add(bucket(s, before), share)
+            });
+        }
+        let mut heat_sums = ModeSums::default();
+        for (a, b, kwh) in &heat {
+            spread(&runs, *a, *b, *kwh, |s, before, share| {
+                heat_sums.add(bucket(s, before), share)
+            });
+        }
+
+        let total = all_known.then(|| steps.iter().map(|s| s.2).sum::<f64>());
+        let heat_total = (!heat.is_empty()).then(|| heat.iter().map(|h| h.2).sum::<f64>());
+        let [h, w, c] =
+            [0, 1, 2].map(|i| cop(heat_sums.with_defrosts[i], electricity.with_defrosts[i]));
+        Ok(Some(Electricity {
+            parts,
+            missing,
+            total: total.map(round3),
+            by_mode: electricity.rounded(),
+            heat: heat_total.map(round3),
+            heat_by_mode: heat_sums.rounded(),
+            cop: match (heat_total, total) {
+                (Some(heat), Some(total)) => cop(heat, total),
+                _ => None,
+            },
+            cop_by_mode: CopByMode {
+                heating: h,
+                hot_water: w,
+                cooling: c,
+            },
+        }))
     }
 
     /// The value of the enum code `code` of `param`
@@ -642,6 +909,7 @@ impl Ctx<'_> {
                 .and_then(|b| energy(&b, len, derived_scale(HEAT_POWER.1))),
             outside_temp: buckets(OUTSIDE)?.and_then(|b| min_avg_max(&b, param_scale(OUTSIDE.1))),
             delta_t: buckets(DELTA_T)?.and_then(|b| min_avg_max(&b, derived_scale(DELTA_T.1))),
+            electricity: self.electricity(from, to)?,
         })
     }
 }
@@ -721,6 +989,7 @@ mod tests {
             buffer: &buffer,
             catalog: &catalog,
             retention: [14 * 86400, 365 * 86400, i64::MAX],
+            meters: &[],
             now: T0 + 86400,
         };
         let s = ctx.summary(T0, T0 + 86400).unwrap();
@@ -736,6 +1005,103 @@ mod tests {
     }
 
     #[test]
+    fn electricity_by_mode() {
+        let mut db = Db::open_in_memory().unwrap();
+        let catalog = Catalog::load().unwrap();
+        let mode = db.series_id("hg1", "mode").unwrap();
+        let counter = db.series_id("meter_outdoor", "energy").unwrap();
+        let heat = db.series_id(derived::DEVICE, "heat_power_phx").unwrap();
+        let (heating, defrost, hot_water, no_request) = (Some(1), Some(3), Some(4), Some(0));
+        let bucket = |t, raw| Bucket {
+            t,
+            series: heat,
+            acc: Acc::new(raw),
+        };
+        let pending = Pending {
+            states: vec![
+                (T0 - 60, mode, heating),
+                (T0 + 600, mode, defrost),
+                (T0 + 900, mode, heating),
+                (T0 + 1800, mode, hot_water),
+                (T0 + 2400, mode, no_request),
+                // thermagate stopped
+                (T0 + 3000, mode, None),
+            ],
+            counters: [
+                (0, 0),
+                (600, 300),
+                (900, 400),
+                (1800, 700),
+                (2400, 1000),
+                (3000, 1020),
+            ]
+            .map(|(t, wh)| (T0 + t, counter, wh))
+            .into(),
+            samples: [
+                vec![
+                    bucket(T0, 6000),
+                    bucket(T0 + 600, -1200),
+                    bucket(T0 + 1800, 3000),
+                ],
+                vec![],
+                vec![],
+            ],
+            ..Default::default()
+        };
+        db.flush(&pending, T0).unwrap();
+        // still in RAM: 20 Wh across the time thermagate didn't run
+        let mut buffer = Buffer::default();
+        buffer.counter(counter, T0 + 3600, 1040);
+
+        let meters = [toml::from_str(
+            r#"
+            id = "outdoor"
+            measures = ["outdoor_unit"]
+            energy = { topic = "meter/energy", unit = "Wh" }
+            "#,
+        )
+        .unwrap()];
+        let ctx = Ctx {
+            conn: db.conn(),
+            buffer: &buffer,
+            catalog: &catalog,
+            retention: [14 * 86400, 365 * 86400, i64::MAX],
+            meters: &meters,
+            now: T0 + 86400,
+        };
+        let e = ctx.summary(T0, T0 + 86400).unwrap().electricity.unwrap();
+        assert_eq!(e.parts, [Part::OutdoorUnit]);
+        assert_eq!(e.missing, [Part::IndoorUnit, Part::BackupHeater]);
+        assert_eq!(e.total, Some(1.04));
+        assert_eq!(
+            e.by_mode,
+            ByMode {
+                heating: 0.6,
+                hot_water: 0.3,
+                cooling: 0.0,
+                defrost: 0.1,
+                standby: 0.02,
+                unknown: 0.02,
+            }
+        );
+        assert_eq!(e.heat, Some(0.13));
+        assert_eq!(e.heat_by_mode.defrost, -0.02);
+        assert_eq!(e.cop, Some(0.13));
+        // the defrost counts toward the heating it interrupted
+        assert_eq!(
+            e.cop_by_mode,
+            CopByMode {
+                heating: Some(0.11),
+                hot_water: None,
+                cooling: None,
+            }
+        );
+        // without meters there is no block
+        let ctx = Ctx { meters: &[], ..ctx };
+        assert!(ctx.summary(T0, T0 + 86400).unwrap().electricity.is_none());
+    }
+
+    #[test]
     fn tiers() {
         let db = Db::open_in_memory().unwrap();
         let catalog = Catalog::load().unwrap();
@@ -745,6 +1111,7 @@ mod tests {
             buffer: &buffer,
             catalog: &catalog,
             retention: [14 * 86400, 365 * 86400, i64::MAX],
+            meters: &[],
             now: T0,
         };
         assert_eq!(ctx.tier(T0 - 86400, T0), 0);
