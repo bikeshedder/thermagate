@@ -93,6 +93,11 @@ history: see "Upgrading from thermagate 0.2" in the README.
 - A standby check (`/api/v1/history/standby`): with the pump running and
   nothing heating, the mean delta T of the heat pump's sensors and of the
   external pair – their offsets.
+- A Sensors page (under Tools, with `[[sensor]]`): the sensors' values, the
+  pair's delta T against the heat pump's over 24 hours, calibration of two
+  sensors on the same pipe with the offset to set, and the standby check.
+  With `[heat]` the dashboard shows the pair's heat and COPs, the heat
+  pump's beside them.
 - The compressor's runs (`/api/v1/history/runs`, and a card on the
   dashboard): each from its start through the pump's run-on, with mode,
   defrosts, heat and, with a meter, electricity and COP. A gateway restart

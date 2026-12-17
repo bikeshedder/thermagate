@@ -5,7 +5,7 @@ import { Loading, Show, createMemo, createSignal } from "solid-js";
 import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
 import { codeOf, useNow } from "./live";
-import { DAY, type Series, type States, fetchSeries, fetchStates } from "./stats";
+import { DAY, type Series, type States, align, fetchSeries, fetchStates } from "./stats";
 
 type Range = "day" | "week" | "month";
 const SPAN: Record<Range, number> = { day: DAY, week: 7 * DAY, month: 30 * DAY };
@@ -31,20 +31,6 @@ type Data = {
   series: { label: string; values: number[]; tone: string }[];
   bands: TimeBand[];
 };
-
-/**
- * The series on one time axis: every bucket time of any series, a series
- * without a bucket there keeping its last value
- */
-function align(series: Series[]): { times: number[]; values: number[][] } {
-  const times = [...new Set(series.flatMap((s) => s.points.map((p) => p[0])))].sort((a, b) => a - b);
-  const values = series.map((s) => {
-    const byTime = new Map(s.points.map((p) => [p[0], p[1]]));
-    let last = s.points[0]?.[1] ?? 0;
-    return times.map((t) => (last = byTime.get(t) ?? last));
-  });
-  return { times, values };
-}
 
 /** The mode's spans from..to (unix seconds), as bands in ms */
 function modeBands(states: States | null, from: number, to: number, label: (code: string | undefined) => string): TimeBand[] {

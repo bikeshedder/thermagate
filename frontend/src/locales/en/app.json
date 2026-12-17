@@ -7,6 +7,7 @@
   "nav.params": "Parameters",
   "nav.canMonitor": "CAN monitor",
   "nav.busScan": "Bus scan",
+  "nav.sensors": "Sensors",
   "connection.connected": "Connected",
   "connection.disconnected": "Disconnected",
   "catalog.loading": "Loading the catalog…",

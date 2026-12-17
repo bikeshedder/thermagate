@@ -15,7 +15,9 @@ export function RunsCard(props: { metered: boolean }): JSX.Element {
   const [range, setRange] = createSignal<Range>("day");
   const locale = useLocale();
   const device = useDevice();
-  const { params } = useCatalog();
+  const { params, catalog } = useCatalog();
+  /** `[heat]`: the external pair's heat and COP, the heat pump's COP beside them */
+  const ext = () => catalog().heatPair != null;
   const time = useNow(120);
   const runs = createMemo(async () => {
     const to = time();
@@ -33,6 +35,7 @@ export function RunsCard(props: { metered: boolean }): JSX.Element {
     if (range() === "day") return clock;
     return `${new Intl.DateTimeFormat(locale.tag(), { weekday: "short" }).format(d)} ${clock}`;
   };
+  const copText = (value: number | null) => (value == null ? "–" : locale.number(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
   const columns = (): Column<CompressorRun>[] => [
     { key: "start", header: t("dashboard.runs.start"), cell: start, nowrap: true },
     {
@@ -43,16 +46,14 @@ export function RunsCard(props: { metered: boolean }): JSX.Element {
     },
     { key: "mode", header: t("dashboard.runs.mode"), cell: (r) => modeLabel(r.mode), hideNarrow: true },
     { key: "defrosts", header: t("dashboard.runs.defrosts"), cell: (r) => (r.defrosts ? String(r.defrosts) : "–"), align: "end", hideNarrow: true },
-    { key: "heat", header: t("dashboard.runs.heat"), cell: (r) => kwh(r.heat), align: "end" },
+    { key: "heat", header: t("dashboard.runs.heat"), cell: (r) => kwh(ext() ? r.heatExt : r.heat), align: "end" },
     ...(props.metered
       ? [
           { key: "electricity", header: t("dashboard.runs.electricity"), cell: (r: CompressorRun) => kwh(r.electricity), align: "end" as const },
-          {
-            key: "cop",
-            header: t("dashboard.runs.cop"),
-            cell: (r: CompressorRun) => (r.cop == null ? "–" : locale.number(r.cop, { minimumFractionDigits: 1, maximumFractionDigits: 1 })),
-            align: "end" as const,
-          },
+          { key: "cop", header: t("dashboard.runs.cop"), cell: (r: CompressorRun) => copText(ext() ? r.copExt : r.cop), align: "end" as const },
+          ...(ext()
+            ? [{ key: "copRocon", header: t("dashboard.runs.copRocon"), cell: (r: CompressorRun) => copText(r.cop), align: "end" as const, hideNarrow: true }]
+            : []),
         ]
       : []),
   ];

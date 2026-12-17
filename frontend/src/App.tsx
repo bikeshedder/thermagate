@@ -25,7 +25,7 @@ import {
   TableProperties as TablePropertiesIcon,
   Thermometer as ThermometerIcon,
 } from "lucide";
-import { For, Loading, createMemo, createSignal, onSettled } from "solid-js";
+import { For, Loading, Show, createMemo, createSignal, onSettled } from "solid-js";
 import { JumpPalette } from "./components/JumpPalette";
 import { CatalogProvider, useCatalog } from "./contexts/catalog";
 import { ParamStateProvider } from "./contexts/params";
@@ -77,6 +77,7 @@ function Shell(props: { children: JSX.Element }) {
     if (pathname === "/can-monitor") return [{ label: t("app.nav.canMonitor"), icon: ActivityIcon }];
     if (pathname === "/params") return [{ label: t("app.nav.params"), icon: TablePropertiesIcon }];
     if (pathname === "/bus-scan") return [{ label: t("app.nav.busScan"), icon: RadarIcon }];
+    if (pathname === "/sensors") return [{ label: t("app.nav.sensors"), icon: ThermometerIcon }];
     const at = parseLocation(pathname);
     if (!at) return [];
     // the section, then the path's pages: Heat pump › Settings › System, Mixer 1 › Heating
@@ -136,6 +137,7 @@ function Shell(props: { children: JSX.Element }) {
 function Nav(props: { pathname: string; collapsed?: boolean; embedded?: boolean; onNavigate?: () => void }) {
   const sections = useSections();
   const at = () => parseLocation(props.pathname);
+  const { catalog } = useCatalog();
   const navigated = () => props.onNavigate?.();
   return (
     <Sidebar
@@ -176,6 +178,11 @@ function Nav(props: { pathname: string; collapsed?: boolean; embedded?: boolean;
           onClick={navigated}
         />
         <SidebarItem label={t("app.nav.busScan")} icon={RadarIcon} href="/bus-scan" active={props.pathname === "/bus-scan"} onClick={navigated} />
+        <Loading fallback={null}>
+          <Show when={catalog().sensors.length > 0}>
+            <SidebarItem label={t("app.nav.sensors")} icon={ThermometerIcon} href="/sensors" active={props.pathname === "/sensors"} onClick={navigated} />
+          </Show>
+        </Loading>
       </SidebarSection>
     </Sidebar>
   );

@@ -2,6 +2,7 @@ import { Card, LineChart, type LineSeries, SegmentedControl, Skeleton, Stack, Te
 import type { JSX } from "@solidjs/web";
 import { Activity as ActivityIcon } from "lucide";
 import { Loading, Match, Show, Switch, createMemo, createSignal } from "solid-js";
+import { useCatalog } from "../../contexts/catalog";
 import { t } from "../../i18n";
 import { useNow } from "./live";
 import { DAY, type Day, copPoints, fetchDaily, fetchSeries } from "./stats";
@@ -61,11 +62,14 @@ const copFormat = (locale: ReturnType<typeof useLocale>) => (v: number) =>
 function LiveCop(): JSX.Element {
   const locale = useLocale();
   const device = useDevice();
+  const { catalog } = useCatalog();
+  const ext = () => catalog().heatPair != null;
   const time = useNow(300);
   const data = createMemo(async () => {
     const to = time();
     const from = to - DAY;
-    const series = await fetchSeries("derived", ["cop", "cop_run"], from, to).catch(() => null);
+    const params = ext() ? ["cop_ext", "cop_run_ext", "cop", "cop_run"] : ["cop", "cop_run"];
+    const series = await fetchSeries("derived", params, from, to).catch(() => null);
     // x in hours since the midnight before: the axis' round steps are full hours
     const zero = midnight(from);
     const hours = (ms: number) => (ms / 1000 - zero) / 3600;
@@ -73,19 +77,30 @@ function LiveCop(): JSX.Element {
       const s = series?.find((x) => x.param === param);
       return (s ? copPoints(s) : []).map((p) => ({ x: hours(p.x), y: p.y }));
     };
-    return { from: hours(from * 1000), to: hours(to * 1000), now: points("cop"), run: points("cop_run") };
+    return {
+      from: hours(from * 1000),
+      to: hours(to * 1000),
+      lines: ext()
+        ? [
+            { label: t("dashboard.cop.live"), points: points("cop_ext"), tone: "accent" },
+            { label: t("dashboard.cop.run"), points: points("cop_run_ext"), tone: "warning" },
+            { label: t("dashboard.cop.liveRocon"), points: points("cop"), tone: "info" },
+            { label: t("dashboard.cop.runRocon"), points: points("cop_run"), tone: "neutral" },
+          ]
+        : [
+            { label: t("dashboard.cop.live"), points: points("cop"), tone: "accent" },
+            { label: t("dashboard.cop.run"), points: points("cop_run"), tone: "warning" },
+          ],
+    };
   });
   /** Hours since the midnight before as the time of day – right for 24 hours, a change of clocks aside */
   const timeFormat = (hours: number) => locale.time(Math.round((((hours % 24) + 24) % 24) * 60) % (24 * 60));
   return (
     <Loading fallback={<Skeleton lines={6} />}>
-      <Show when={data().now.length + data().run.length > 0} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
+      <Show when={data().lines.some((l) => l.points.length > 0)} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
         <LineChart
           label={t("dashboard.cop.title")}
-          series={[
-            { label: t("dashboard.cop.live"), points: data().now, tone: "accent" },
-            { label: t("dashboard.cop.run"), points: data().run, tone: "warning" },
-          ]}
+          series={data().lines}
           xMin={data().from}
           xMax={data().to}
           yMin={0}
@@ -101,6 +116,8 @@ function LiveCop(): JSX.Element {
 /** Each day's COP of the last 7 days: overall, heating and hot water */
 function DailyCop(): JSX.Element {
   const locale = useLocale();
+  const { catalog } = useCatalog();
+  const ext = () => catalog().heatPair != null;
   const time = useNow(600);
   const days = createMemo(async () => {
     const to = time();
@@ -119,10 +136,13 @@ function DailyCop(): JSX.Element {
         return { x: i, y: (day && cop(day)) ?? Number.NaN };
       }),
     });
+    // the external pair's figures first, the heat pump's overall beside them
+    const main = (d: Day) => (ext() ? d.electricity?.ext : d.electricity);
     return [
-      line(t("dashboard.cop.overall"), "accent", (d) => d.electricity?.cop),
-      line(t("dashboard.energy.heating"), "warning", (d) => d.electricity?.copByMode.heating),
-      line(t("dashboard.energy.hotWater"), "success", (d) => d.electricity?.copByMode.hotWater),
+      line(t("dashboard.cop.overall"), "accent", (d) => main(d)?.cop),
+      line(t("dashboard.energy.heating"), "warning", (d) => main(d)?.copByMode.heating),
+      line(t("dashboard.energy.hotWater"), "success", (d) => main(d)?.copByMode.hotWater),
+      ...(ext() ? [line(t("dashboard.cop.overallRocon"), "info", (d: Day) => d.electricity?.cop)] : []),
     ];
   });
   const weekday = (i: number) => {

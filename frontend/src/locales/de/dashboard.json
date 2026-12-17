@@ -21,6 +21,7 @@
   "status.copThisRun": "COP dieser Lauf",
   "status.copLastRun": "COP letzter Lauf",
   "status.runSince": "Seit {$time}",
+  "status.rocon": "RoCon: {$value}",
   "parts.outdoor_unit": "Außeneinheit",
   "parts.indoor_unit": "Inneneinheit",
   "parts.backup_heater": "Heizstab",
@@ -82,6 +83,9 @@
   "cop.live": "Jetzt",
   "cop.run": "Lauf",
   "cop.overall": "Gesamt",
+  "cop.liveRocon": "Jetzt (RoCon)",
+  "cop.runRocon": "Lauf (RoCon)",
+  "cop.overallRocon": "Gesamt (RoCon)",
   "cop.liveEmpty": "Kein COP in den letzten 24 Stunden: Er erscheint, während der Verdichter läuft.",
   "cop.dailyEmpty": "Noch kein Tag mit genug gemessenem Strom.",
   "runs.title": "Verdichterläufe",
@@ -135,5 +139,7 @@
   "energy.heat7d": "Wärme",
   "energy.electrical7d": "Elektrische Energie",
   "energy.cop7d": "COP",
-  "energy.unit": "Wärme pro Tag in kWh"
+  "energy.unit": "Wärme pro Tag in kWh",
+  "runs.copRocon": "COP RoCon",
+  "energy.copRocon": "COP (RoCon-Sensoren)"
 }

@@ -21,6 +21,7 @@
   "status.copThisRun": "COP this run",
   "status.copLastRun": "COP last run",
   "status.runSince": "Since {$time}",
+  "status.rocon": "RoCon: {$value}",
   "parts.outdoor_unit": "outdoor unit",
   "parts.indoor_unit": "indoor unit",
   "parts.backup_heater": "backup heater",
@@ -82,6 +83,9 @@
   "cop.live": "Now",
   "cop.run": "Run",
   "cop.overall": "Overall",
+  "cop.liveRocon": "Now (RoCon)",
+  "cop.runRocon": "Run (RoCon)",
+  "cop.overallRocon": "Overall (RoCon)",
   "cop.liveEmpty": "No COP in the last 24 hours: it shows while the compressor runs.",
   "cop.dailyEmpty": "No day with enough metered electricity yet.",
   "runs.title": "Compressor runs",
@@ -135,5 +139,7 @@
   "energy.heat7d": "Heat",
   "energy.electrical7d": "Electrical energy",
   "energy.cop7d": "COP",
-  "energy.unit": "Heat per day in kWh"
+  "energy.unit": "Heat per day in kWh",
+  "runs.copRocon": "COP RoCon",
+  "energy.copRocon": "COP (RoCon sensors)"
 }

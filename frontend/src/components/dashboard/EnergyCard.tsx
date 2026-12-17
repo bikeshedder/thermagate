@@ -2,10 +2,11 @@ import { BarChart, Card, DescriptionList, Skeleton, Stack, Text, useLocale } fro
 import type { JSX } from "@solidjs/web";
 import { ChartColumn as ChartColumnIcon } from "lucide";
 import { Loading, Show, createMemo } from "solid-js";
+import { useCatalog } from "../../contexts/catalog";
 import { t } from "../../i18n";
 import { useNow } from "./live";
 import { modeSegments } from "./modes";
-import { DAY, type Day, type Summary, fetchDaily, fetchSummary } from "./stats";
+import { DAY, type Day, type Electricity, type HeatFigures, type Summary, fetchDaily, fetchSummary } from "./stats";
 
 /** Below this much electrical energy (whole kWh) a COP from the counters says too little */
 const MIN_COP_KWH = 5;
@@ -77,6 +78,10 @@ function EnergyChart(props: { from: number; days: Day[]; week: Summary | null })
     value == null ? "–" : locale.number(value, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
   const cop = () => (electrical() >= MIN_COP_KWH ? copText(heat() / electrical()) : "–");
   const metered = () => props.week?.electricity;
+  const { catalog } = useCatalog();
+  /** `[heat]`: the external pair's COPs, the heat pump's beside them */
+  const ext = () => catalog().heatPair != null;
+  const main = (e: Electricity): HeatFigures => (ext() && e.ext ? e.ext : e);
   return (
     <Stack gap={4}>
       <BarChart label={t("dashboard.energy.title")} items={items()} orientation="columns" format={(v) => locale.number(v, { maximumFractionDigits: 0 })} selected={items()[6].key} />
@@ -108,9 +113,10 @@ function EnergyChart(props: { from: number; days: Day[]; week: Summary | null })
               items={[
                 { label: t("dashboard.energy.heat7d"), value: kwh(heat()) },
                 { label: t("dashboard.energy.electrical7d"), value: kwh(e().total ?? 0, 1) },
-                { label: t("dashboard.energy.cop7d"), value: copText(e().cop) },
-                { label: t("dashboard.energy.copHeating"), value: copText(e().copByMode.heating) },
-                { label: t("dashboard.energy.copHotWater"), value: copText(e().copByMode.hotWater) },
+                { label: t("dashboard.energy.cop7d"), value: copText(main(e()).cop) },
+                { label: t("dashboard.energy.copHeating"), value: copText(main(e()).copByMode.heating) },
+                { label: t("dashboard.energy.copHotWater"), value: copText(main(e()).copByMode.hotWater) },
+                ...(ext() ? [{ label: t("dashboard.energy.copRocon"), value: copText(e().cop) }] : []),
               ]}
             />
           </>

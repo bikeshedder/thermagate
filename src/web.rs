@@ -43,9 +43,56 @@ use crate::{
 #[folder = "frontend/dist"]
 struct Assets;
 
+/// The external sensors as the UI knows them
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SensorsInfo {
+    pub sensors: Vec<SensorInfo>,
+    /// `[heat]`: the external feed/return pair
+    pub heat_pair: Option<HeatPair>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SensorInfo {
+    pub id: String,
+    pub name: Option<String>,
+    /// K, from the config
+    pub offset: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HeatPair {
+    pub feed: String,
+    #[serde(rename = "return")]
+    pub return_: String,
+}
+
+impl SensorsInfo {
+    pub fn new(
+        sensors: &[crate::sensor::SensorConfig],
+        heat: Option<&crate::sensor::HeatConfig>,
+    ) -> Self {
+        Self {
+            sensors: sensors
+                .iter()
+                .map(|s| SensorInfo {
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                    offset: s.offset,
+                })
+                .collect(),
+            heat_pair: heat.map(|h| HeatPair {
+                feed: h.feed.clone(),
+                return_: h.return_.clone(),
+            }),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     pub catalog: Arc<Catalog>,
+    pub sensors: Arc<SensorsInfo>,
     pub params: Params,
     pub can: Arc<CanDriver>,
     pub scanner: Arc<BusScanner>,
@@ -59,6 +106,7 @@ pub async fn run_server(
     can: Arc<CanDriver>,
     scanner: Arc<BusScanner>,
     history: Option<History>,
+    sensors: SensorsInfo,
 ) {
     let (io_svc, io) = SocketIo::new_svc();
     io.ns("/", {
@@ -126,6 +174,7 @@ pub async fn run_server(
         .route("/api/v1/settings_log", get(settings_log))
         .with_state(AppState {
             catalog: catalog.clone(),
+            sensors: Arc::new(sensors),
             can: can.clone(),
             params: params_data,
             scanner,
@@ -282,8 +331,12 @@ async fn param_sender(mut rx: broadcast::Receiver<Arc<ParamUpdate>>, io: SocketI
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct WebCatalog<'a> {
     params: &'a Vec<CatalogParam>,
+    /// The external sensors and the pair
+    #[serde(flatten)]
+    sensors: &'a SensorsInfo,
     pages: Pages,
     /// The values worked out from several params (device `derived`)
     derived: Vec<DerivedInfo>,
@@ -301,6 +354,7 @@ async fn get_catalog(state: State<AppState>) -> impl IntoResponse {
     // XXX add caching
     let config = WebCatalog {
         params: &state.catalog.params,
+        sensors: &state.sensors,
         pages: state.catalog.pages.clone(),
         derived: DERIVED
             .iter()

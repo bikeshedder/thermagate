@@ -6,6 +6,7 @@ import {
   Radar as RadarIcon,
   SlidersHorizontal as SlidersHorizontalIcon,
   TableProperties as TablePropertiesIcon,
+  Thermometer as ThermometerIcon,
 } from "lucide";
 import { createMemo } from "solid-js";
 import { localized, useCatalog } from "../contexts/catalog";
@@ -125,6 +126,9 @@ export function JumpPalette(props: { open: boolean; onClose: () => void }) {
       { id: "tool:params", label: t("app.nav.params"), icon: TablePropertiesIcon, group: toolsGroup, onSelect: go("/params") },
       { id: "tool:can-monitor", label: t("app.nav.canMonitor"), icon: ActivityIcon, group: toolsGroup, onSelect: go("/can-monitor") },
       { id: "tool:bus-scan", label: t("app.nav.busScan"), icon: RadarIcon, group: toolsGroup, onSelect: go("/bus-scan") },
+      ...(catalog().sensors.length > 0
+        ? [{ id: "tool:sensors", label: t("app.nav.sensors"), icon: ThermometerIcon, group: toolsGroup, onSelect: go("/sensors") }]
+        : []),
     ];
     return [...pages, ...tools, ...onPages, ...elsewhere];
   });

@@ -5,6 +5,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { NotFound } from "./pages/NotFound";
 import { Pages } from "./pages/Pages";
 import { Params } from "./pages/Params";
+import { Sensors } from "./pages/Sensors";
 
 export const Router = createRouter({
   routes: [
@@ -15,6 +16,7 @@ export const Router = createRouter({
     { path: "/can-monitor", component: CanMonitor },
     { path: "/params", component: Params },
     { path: "/bus-scan", component: BusScan },
+    { path: "/sensors", component: Sensors },
     { path: "*404", component: NotFound },
   ],
 });

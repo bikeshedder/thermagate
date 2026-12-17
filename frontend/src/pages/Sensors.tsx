@@ -1,0 +1,281 @@
+import {
+  Callout,
+  Card,
+  CodeBlock,
+  type Column,
+  DescriptionList,
+  Grid,
+  ObjectHeader,
+  PageContent,
+  SegmentedControl,
+  Select,
+  Skeleton,
+  Stack,
+  Table,
+  Tag,
+  Text,
+  TimeChart,
+  useDevice,
+  useLocale,
+} from "@kiesel-ui/kiesel";
+import type { JSX } from "@solidjs/web";
+import { Crosshair as CrosshairIcon, ChartLine as ChartLineIcon, Moon as MoonIcon, Thermometer as ThermometerIcon } from "lucide";
+import { Loading, Show, createMemo, createSignal } from "solid-js";
+import { useLive, useNow } from "../components/dashboard/live";
+import { DAY, type StandbyPeriod, align, fetchSeries, fetchStandby } from "../components/dashboard/stats";
+import { calibrate, suggestedOffset } from "../components/sensors/calibration";
+import { type SensorInfo, useCatalog } from "../contexts/catalog";
+import { t } from "../i18n";
+
+/** The external sensors: their values, the pair against the heat pump's sensors, calibration and the standby check */
+export function Sensors() {
+  const { catalog } = useCatalog();
+  return (
+    <>
+      <ObjectHeader icon={ThermometerIcon} title={t("sensors.title")} description={t("sensors.description")} />
+      <PageContent>
+        <Show when={catalog().sensors.length > 0} fallback={<Callout tone="note">{t("sensors.none")}</Callout>}>
+          <Stack gap={5}>
+            <LiveCard />
+            <Show when={catalog().heatPair}>
+              <DeltaCard />
+            </Show>
+            <Grid columns={useDevice().narrow() ? 1 : [1, 1]} gap={5}>
+              <CalibrationCard />
+              <StandbyCard />
+            </Grid>
+          </Stack>
+        </Show>
+      </PageContent>
+    </>
+  );
+}
+
+/** A sensor's name, its id without one */
+const nameOf = (sensor: SensorInfo) => sensor.name ?? sensor.id;
+
+/** Every sensor's live value, offset and part in the pair */
+function LiveCard(): JSX.Element {
+  const { catalog } = useCatalog();
+  const live = useLive();
+  const locale = useLocale();
+  const kelvin = (v: number) => t("units.kelvin", { value: locale.number(v, { minimumFractionDigits: 2, maximumFractionDigits: 3, signDisplay: "exceptZero" }) });
+  const role = (id: string) => {
+    const pair = catalog().heatPair;
+    if (pair?.feed === id) return <Tag tone="warning">{t("sensors.feed")}</Tag>;
+    if (pair?.return === id) return <Tag tone="info">{t("sensors.return")}</Tag>;
+    return null;
+  };
+  const columns = (): Column<SensorInfo>[] => [
+    { key: "name", header: t("sensors.name"), cell: (s) => nameOf(s) },
+    { key: "id", header: t("sensors.id"), cell: (s) => <Text tone="muted">{s.id}</Text>, hideNarrow: true },
+    {
+      key: "value",
+      header: t("sensors.value"),
+      cell: (s) => {
+        const value = live.number("sensor", s.id);
+        return value === undefined ? "–" : t("units.celsius", { value: locale.number(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) });
+      },
+      align: "end",
+      nowrap: true,
+    },
+    { key: "offset", header: t("sensors.offset"), cell: (s) => (s.offset ? kelvin(s.offset) : "–"), align: "end", hideNarrow: true },
+    { key: "role", header: t("sensors.pair"), cell: (s) => role(s.id), hideNarrow: true },
+  ];
+  return (
+    <Card title={t("sensors.live")} icon={ThermometerIcon} level={2}>
+      <Table label={t("sensors.live")} columns={columns()} rows={catalog().sensors} rowKey={(s) => s.id} density="compact" />
+    </Card>
+  );
+}
+
+/** The pair's delta T against the heat pump's t-V − t-R over the last day: where they part, one is off */
+function DeltaCard(): JSX.Element {
+  const locale = useLocale();
+  const time = useNow(300);
+  const data = createMemo(async () => {
+    const to = time();
+    const from = to - DAY;
+    // the labels before the await: read after it, they wouldn't follow the language
+    const labels = [t("sensors.ownPair"), t("sensors.rocon")];
+    const [own, rocon] = await Promise.all([
+      fetchSeries("derived", ["delta_t_ext"], from, to).catch(() => null),
+      fetchSeries("hg1", ["feed_temp_phx", "return_flow_temp"], from, to).catch(() => null),
+    ]);
+    const ext = own?.find((s) => s.param === "delta_t_ext");
+    const feed = rocon?.find((s) => s.param === "feed_temp_phx");
+    const ret = rocon?.find((s) => s.param === "return_flow_temp");
+    if (!ext?.points.length || !feed?.points.length || !ret?.points.length) return null;
+    // the heat pump's t-V − t-R per bucket, as a series of its own
+    const returns = new Map(ret.points.map((p) => [p[0], p[1]]));
+    const roconDelta = {
+      ...feed,
+      param: "rocon",
+      points: feed.points.flatMap((p) => {
+        const r = returns.get(p[0]);
+        return r === undefined ? [] : [[p[0], p[1] - r, p[1] - r, p[1] - r] as [number, number, number, number]];
+      }),
+    };
+    const { times, values } = align([ext, roconDelta]);
+    return {
+      times: times.map((s) => s * 1000),
+      series: [
+        { label: labels[0], values: values[0], tone: "accent" },
+        { label: labels[1], values: values[1], tone: "warning" },
+      ],
+    };
+  });
+  const kelvin = (v: number) => t("units.kelvin", { value: locale.number(v, { maximumFractionDigits: 1 }) });
+  const timeFormat = (ms: number) => {
+    const d = new Date(ms);
+    return locale.time(d.getHours() * 60 + d.getMinutes());
+  };
+  return (
+    <Card title={t("sensors.delta")} subtitle={t("sensors.deltaHint")} icon={ChartLineIcon} level={2}>
+      <Loading fallback={<Skeleton lines={6} />}>
+        <Show when={data()} fallback={<Text tone="muted">{t("sensors.deltaEmpty")}</Text>}>
+          {(d) => (
+            <TimeChart
+              label={t("sensors.delta")}
+              kind="line"
+              times={d().times}
+              series={d().series}
+              min={Math.floor(Math.min(0, ...d().series.flatMap((s) => s.values)))}
+              format={kelvin}
+              timeFormat={timeFormat}
+              height="220px"
+            />
+          )}
+        </Show>
+      </Loading>
+    </Card>
+  );
+}
+
+type Window = "10" | "30" | "60";
+
+/** Two sensors on the same pipe: their mean difference and the offset that evens it out */
+function CalibrationCard(): JSX.Element {
+  const { catalog } = useCatalog();
+  const locale = useLocale();
+  const sensors = () => catalog().sensors;
+  // the pair until another sensor is chosen
+  const [chosenReference, setReference] = createSignal<string>();
+  const [chosenOther, setOther] = createSignal<string>();
+  const reference = () => chosenReference() ?? catalog().heatPair?.feed ?? sensors()[0]?.id ?? "";
+  const other = () => chosenOther() ?? catalog().heatPair?.return ?? sensors()[1]?.id ?? "";
+  const [window, setWindow] = createSignal<Window>("10");
+  const time = useNow(30);
+  const result = createMemo(async () => {
+    const to = time();
+    const [a, b] = [reference(), other()];
+    if (!a || !b || a === b) return null;
+    const series = await fetchSeries("sensor", [a, b], to - Number(window()) * 60, to).catch(() => null);
+    const sa = series?.find((s) => s.param === a);
+    const sb = series?.find((s) => s.param === b);
+    return sa && sb ? calibrate(sa, sb) : null;
+  });
+  const options = () => sensors().map((s) => ({ value: s.id, label: nameOf(s) }));
+  const otherSensor = () => sensors().find((s) => s.id === other());
+  const k = (v: number, sign = true) =>
+    t("units.kelvin", { value: locale.number(v, { minimumFractionDigits: 3, maximumFractionDigits: 3, signDisplay: sign ? "exceptZero" : "auto" }) });
+  return (
+    <Card title={t("sensors.calibration")} icon={CrosshairIcon} level={2}>
+      <Stack>
+        <Text tone="muted">{t("sensors.calibrationHint")}</Text>
+        <Grid columns={useDevice().narrow() ? 1 : 2} gap={3}>
+          <Select label={t("sensors.reference")} options={options()} value={reference()} onChange={setReference} block />
+          <Select label={t("sensors.toCalibrate")} options={options()} value={other()} onChange={setOther} block />
+        </Grid>
+        <SegmentedControl
+          label={t("sensors.window")}
+          options={[
+            { value: "10" as const, label: t("sensors.minutesShort", { count: 10 }) },
+            { value: "30" as const, label: t("sensors.minutesShort", { count: 30 }) },
+            { value: "60" as const, label: t("sensors.minutesShort", { count: 60 }) },
+          ]}
+          value={window()}
+          onChange={setWindow}
+          block
+        />
+        <Loading fallback={<Skeleton lines={4} />}>
+          <Show when={result()} fallback={<Text tone="muted">{t("sensors.calibrationEmpty")}</Text>}>
+            {(c) => (
+              <Stack>
+                <DescriptionList
+                  items={[
+                    { label: t("sensors.meanDifference"), value: k(c().mean) },
+                    { label: t("sensors.spread"), value: k(c().spread, false) },
+                    { label: t("sensors.compared"), value: t("sensors.minutes", { count: c().minutes }) },
+                  ]}
+                />
+                <Show when={c().spread > 0.1}>
+                  <Callout tone="warning">{t("sensors.unsteady")}</Callout>
+                </Show>
+                <Show when={otherSensor()}>
+                  {(s) => (
+                    <CodeBlock
+                      language="toml"
+                      title={t("sensors.setOffset", { name: nameOf(s()) })}
+                      code={`[[sensor]]\nid = "${s().id}"\noffset = ${suggestedOffset(c(), s().offset)}`}
+                    />
+                  )}
+                </Show>
+              </Stack>
+            )}
+          </Show>
+        </Loading>
+      </Stack>
+    </Card>
+  );
+}
+
+/** The last week's standby periods: with nothing heating, delta T is the sensors' offset */
+function StandbyCard(): JSX.Element {
+  const locale = useLocale();
+  const time = useNow(600);
+  const periods = createMemo(async () => {
+    const to = time();
+    return ((await fetchStandby(to - 7 * DAY, to).catch(() => null)) ?? []).toReversed();
+  });
+  const k = (v: number | null) =>
+    v == null ? "–" : t("units.kelvin", { value: locale.number(v, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" }) });
+  const when = (p: StandbyPeriod) => {
+    const d = new Date(p.from * 1000);
+    return `${new Intl.DateTimeFormat(locale.tag(), { weekday: "short" }).format(d)} ${locale.time(d.getHours() * 60 + d.getMinutes())}`;
+  };
+  /** The mean of a column over all periods, weighted by their length */
+  const mean = (pick: (p: StandbyPeriod) => number | null) => {
+    let [sum, weight] = [0, 0];
+    for (const p of periods()) {
+      const v = pick(p);
+      if (v != null) [sum, weight] = [sum + v * (p.to - p.from), weight + (p.to - p.from)];
+    }
+    return weight ? sum / weight : null;
+  };
+  const columns = (): Column<StandbyPeriod>[] => [
+    { key: "from", header: t("sensors.from"), cell: when, nowrap: true },
+    { key: "duration", header: t("sensors.duration"), cell: (p) => locale.timeSpan(p.to - p.from, 2), nowrap: true, hideNarrow: true },
+    { key: "flow", header: t("sensors.flow"), cell: (p) => locale.number(p.flow, { maximumFractionDigits: 0 }), align: "end", hideNarrow: true },
+    { key: "rocon", header: t("sensors.rocon"), cell: (p) => k(p.deltaT), align: "end", nowrap: true },
+    { key: "own", header: t("sensors.ownPair"), cell: (p) => k(p.deltaTExt), align: "end", nowrap: true },
+  ];
+  return (
+    <Card title={t("sensors.standby")} icon={MoonIcon} level={2}>
+      <Stack>
+        <Text tone="muted">{t("sensors.standbyHint")}</Text>
+        <Loading fallback={<Skeleton lines={5} />}>
+          <Show when={periods().length > 0} fallback={<Text tone="muted">{t("sensors.standbyEmpty")}</Text>}>
+            <DescriptionList
+              items={[
+                { label: t("sensors.meanRocon"), value: k(mean((p) => p.deltaT)) },
+                { label: t("sensors.meanOwn"), value: k(mean((p) => p.deltaTExt)) },
+              ]}
+            />
+            <Table label={t("sensors.standby")} columns={columns()} rows={periods()} rowKey={(p) => String(p.from)} density="compact" />
+          </Show>
+        </Loading>
+      </Stack>
+    </Card>
+  );
+}

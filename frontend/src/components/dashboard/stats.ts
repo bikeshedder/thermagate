@@ -24,20 +24,27 @@ export type ByMode = z.infer<typeof ByMode>;
 export const Part = z.enum(["outdoor_unit", "indoor_unit", "backup_heater"]);
 export type Part = z.infer<typeof Part>;
 
-/** The metered electricity and the heat it made – only with a meter */
-const Electricity = z.object({
-  parts: z.array(Part),
-  missing: z.array(Part),
-  /** kWh of all meters */
-  total: z.number().nullable(),
-  byMode: ByMode,
-  /** kWh of heat */
+/** The heat of a range and its COPs with the metered electricity */
+const HeatFigures = z.object({
+  /** kWh of heat, standby as 0 */
   heat: z.number().nullable(),
   heatByMode: ByMode,
   /** heat ÷ total, defrosts included */
   cop: z.number().nullable(),
   /** each defrost counted in the mode it interrupted */
   copByMode: z.object({ heating: z.number().nullable(), hotWater: z.number().nullable(), cooling: z.number().nullable() }),
+});
+export type HeatFigures = z.infer<typeof HeatFigures>;
+
+/** The metered electricity and the heat it made – only with a meter */
+const Electricity = HeatFigures.extend({
+  parts: z.array(Part),
+  missing: z.array(Part),
+  /** kWh of all meters */
+  total: z.number().nullable(),
+  byMode: ByMode,
+  /** The same from the external pair (`[heat]`), if it was recorded */
+  ext: HeatFigures.optional(),
 });
 export type Electricity = z.infer<typeof Electricity>;
 
@@ -86,7 +93,26 @@ export const CompressorRun = z.object({
   /** kWh the meters counted */
   electricity: z.number().nullable(),
   cop: z.number().nullable(),
+  /** From the external pair, if it was recorded */
+  heatExt: z.number().nullable(),
+  copExt: z.number().nullable(),
 });
+
+/** A stretch with the pump running and nothing heating: the delta Ts are the sensors' offsets */
+export const StandbyPeriod = z.object({
+  from: z.number(),
+  to: z.number(),
+  /** l/h */
+  flow: z.number(),
+  /** The heat pump's t-V − t-R */
+  deltaT: z.number().nullable(),
+  /** The external pair's */
+  deltaTExt: z.number().nullable(),
+});
+export type StandbyPeriod = z.infer<typeof StandbyPeriod>;
+
+/** The standby periods from..to, oldest first */
+export const fetchStandby = (from: number, to: number) => get("history/standby", { from, to }, z.array(StandbyPeriod));
 export type CompressorRun = z.infer<typeof CompressorRun>;
 
 export const Day = Summary.extend({ date: z.string() });
@@ -124,6 +150,20 @@ export function copPoints(series: Series): { x: number; y: number }[] {
     last = time;
   }
   return points;
+}
+
+/**
+ * The series on one time axis: every bucket time of any series, a series
+ * without a bucket there keeping its last value
+ */
+export function align(series: Series[]): { times: number[]; values: number[][] } {
+  const times = [...new Set(series.flatMap((s) => s.points.map((p) => p[0])))].sort((a, b) => a - b);
+  const values = series.map((s) => {
+    const byTime = new Map(s.points.map((p) => [p[0], p[1]]));
+    let last = s.points[0]?.[1] ?? 0;
+    return times.map((t) => (last = byTime.get(t) ?? last));
+  });
+  return { times, values };
 }
 
 export const HOUR = 60 * 60;

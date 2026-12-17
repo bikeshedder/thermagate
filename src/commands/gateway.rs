@@ -35,7 +35,7 @@ use crate::{
     mqtt::{self, Publisher},
     selection::{self, Tier},
     sensor::{self, HeatConfig, Sensors},
-    web::{self, ParamInfo, ParamUpdate, run_server},
+    web::{self, ParamInfo, ParamUpdate, SensorsInfo, run_server},
 };
 
 #[derive(Debug, Clone)]
@@ -416,7 +416,15 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         tokio::spawn(read_device_months(params.clone(), catalog.clone()));
     }
     tokio::select! {
-        () = run_server(&config.http, catalog.clone(), params, can, scanner, history) => {}
+        () = run_server(
+            &config.http,
+            catalog.clone(),
+            params,
+            can,
+            scanner,
+            history,
+            SensorsInfo::new(&config.sensor, config.heat.as_ref()),
+        ) => {}
         () = shutdown_signal() => info!("Shutting down"),
     }
     recorder.shutdown().await;

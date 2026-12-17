@@ -24,7 +24,9 @@ const ICON = { Heating: FlameIcon, HotWater: DropletIcon, Defrost: SnowflakeIcon
 export function StatusCard(): JSX.Element {
   const live = useLive();
   const locale = useLocale();
-  const { params } = useCatalog();
+  const { params, catalog } = useCatalog();
+  /** `[heat]`: the external pair's heat and COPs come first, the heat pump's beside them */
+  const ext = () => catalog().heatPair != null;
   const time = useNow(60);
   const device = useDevice();
   const narrow = () => device.narrow();
@@ -55,10 +57,14 @@ export function StatusCard(): JSX.Element {
 
   /** A meter is configured: its values come under the device "meter" */
   const metered = () => live.entry("meter", "power") !== undefined;
-  const copNow = () => (compressor() ? live.number("derived", "cop") : undefined);
-  /** The meter's COP, or without a meter the counters' with enough kWh */
+  const copNow = () => (compressor() ? live.number("derived", ext() ? "cop_ext" : "cop") : undefined);
+  /** The meter's COP – the external pair's if there is one – or without a meter the counters' with enough kWh */
   const cop = (s: Summary | null) => {
-    if (metered()) return s?.electricity?.cop != null ? n(s.electricity.cop) : "–";
+    if (metered()) {
+      const e = s?.electricity;
+      const value = ext() && e?.ext ? e.ext.cop : e?.cop;
+      return value != null ? n(value) : "–";
+    }
     return s?.cop != null && (s.counters.energy_electrical ?? 0) >= MIN_COP_KWH ? n(s.cop) : "–";
   };
   /** A moment (unix seconds) as the time of day */
@@ -99,13 +105,17 @@ export function StatusCard(): JSX.Element {
           size={size()}
           label={t("dashboard.status.heatOutput")}
           icon={FlameIcon}
-          value={compressor() ? t("units.kilowatt", { value: n(live.number("derived", "heat_power")) }) : "–"}
+          value={compressor() ? t("units.kilowatt", { value: n(live.number("derived", ext() ? "heat_power_ext" : "heat_power")) }) : "–"}
           delta={
             <Text tone="muted" tabular>
               {t("dashboard.status.flowSpread", {
                 flow: t("units.litresPerHour", { value: n(live.number("hg1", "volume_flow"), 0) }),
-                spread: t("units.kelvin", { value: n(live.number("derived", "delta_t")) }),
+                spread: t("units.kelvin", { value: n(live.number("derived", ext() ? "delta_t_ext" : "delta_t")) }),
               })}
+              <Show when={ext() && compressor()}>
+                {" · "}
+                {t("dashboard.status.rocon", { value: t("units.kilowatt", { value: n(live.number("derived", "heat_power_phx")) }) })}
+              </Show>
             </Text>
           }
         />
@@ -147,9 +157,16 @@ export function StatusCard(): JSX.Element {
               icon={ZapIcon}
               value={n(now())}
               delta={
-                <Loading fallback={<Skeleton lines={1} />}>
-                  <Text tone="muted">{t("dashboard.status.copDay", { value: cop(day()) })}</Text>
-                </Loading>
+                <Show
+                  when={ext()}
+                  fallback={
+                    <Loading fallback={<Skeleton lines={1} />}>
+                      <Text tone="muted">{t("dashboard.status.copDay", { value: cop(day()) })}</Text>
+                    </Loading>
+                  }
+                >
+                  <Text tone="muted">{t("dashboard.status.rocon", { value: n(live.number("derived", "cop")) })}</Text>
+                </Show>
               }
             />
           )}
@@ -159,11 +176,17 @@ export function StatusCard(): JSX.Element {
             size={size()}
             label={t(compressor() ? "dashboard.status.copThisRun" : "dashboard.status.copLastRun")}
             icon={ZapIcon}
-            value={n(live.number("derived", "cop_run"))}
+            value={n(live.number("derived", ext() ? "cop_run_ext" : "cop_run"))}
             delta={
-              <Show when={compressor() && day()?.compressor?.runningSince}>
-                {(since) => <Text tone="muted">{t("dashboard.status.runSince", { time: clock(since()) })}</Text>}
-              </Show>
+              <Text tone="muted">
+                <Show when={compressor() && day()?.compressor?.runningSince}>
+                  {(since) => t("dashboard.status.runSince", { time: clock(since()) })}
+                </Show>
+                <Show when={ext()}>
+                  <Show when={compressor() && day()?.compressor?.runningSince}>{" · "}</Show>
+                  {t("dashboard.status.rocon", { value: n(live.number("derived", "cop_run")) })}
+                </Show>
+              </Text>
             }
           />
         </Show>
