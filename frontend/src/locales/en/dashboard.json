@@ -100,7 +100,7 @@
   "hotWater.current": "Tank",
   "hotWater.heating": "Heating up",
   "hotWater.target": "Target {$value}",
-  "hotWater.reheatBelow": "Heats up below",
+  "hotWater.reheatBelow": "heats up below {$value}",
   "hotWater.nextReheat": "Next heat-up",
   "hotWater.now": "Now",
   "hotWater.due": "Due",

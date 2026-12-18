@@ -100,7 +100,7 @@
   "hotWater.current": "Speicher",
   "hotWater.heating": "Heizt auf",
   "hotWater.target": "Soll {$value}",
-  "hotWater.reheatBelow": "Heizt auf unter",
+  "hotWater.reheatBelow": "heizt auf unter {$value}",
   "hotWater.nextReheat": "Nächstes Aufheizen",
   "hotWater.now": "Jetzt",
   "hotWater.due": "Fällig",

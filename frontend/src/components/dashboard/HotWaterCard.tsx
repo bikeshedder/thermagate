@@ -68,10 +68,7 @@ export function HotWaterCard(): JSX.Element {
     return t("dashboard.hotWater.at", { time: when, left: locale.duration(Math.max(1, Math.ceil((at - tick()) / 60))) });
   };
 
-  const items = () => [
-    { label: t("dashboard.hotWater.reheatBelow"), value: celsius(threshold()) },
-    { label: t("dashboard.hotWater.nextReheat"), value: <Loading fallback="–">{nextReheat()}</Loading> },
-  ];
+  const items = () => [{ label: t("dashboard.hotWater.nextReheat"), value: <Loading fallback="–">{nextReheat()}</Loading> }];
 
   return (
     <Card
@@ -96,6 +93,11 @@ export function HotWaterCard(): JSX.Element {
           target={target()}
           targetText={t("dashboard.hotWater.target", { value: celsius(target()) })}
           showTarget
+          band={
+            threshold() === undefined || target() === undefined
+              ? undefined
+              : { from: threshold()!, to: target()!, text: t("dashboard.hotWater.reheatBelow", { value: celsius(threshold()) }) }
+          }
           tone="info"
         />
         <DescriptionList items={items()} />

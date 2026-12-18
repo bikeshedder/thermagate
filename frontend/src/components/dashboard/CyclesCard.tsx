@@ -54,11 +54,12 @@ export function CyclesCard(props: { metered: boolean }): JSX.Element {
   const copText = (r: Run, value: number | null) =>
     value == null || isDefrost(r) ? "–" : locale.number(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const columns = (): Column<Run>[] => [
-    { key: "start", header: t("dashboard.cycles.start"), cell: start, nowrap: true },
+    { key: "start", header: t("dashboard.cycles.start"), cell: (r) => <Text mono>{start(r)}</Text>, nowrap: true },
     {
       key: "duration",
       header: t("dashboard.cycles.duration"),
-      cell: (r) => (r.stop == null ? t("dashboard.cycles.running") : clock(r.stop - r.start)),
+      cell: (r) => (r.stop == null ? t("dashboard.cycles.running") : <Text mono>{clock(r.stop - r.start)}</Text>),
+      align: "end",
       nowrap: true,
     },
     {
