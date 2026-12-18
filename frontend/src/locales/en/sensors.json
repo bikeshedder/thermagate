@@ -11,7 +11,7 @@
   "feed": "Feed",
   "return": "Return",
   "delta": "ΔT of the last 24 hours",
-  "deltaHint": "The pair's feed − return against the heat pump's t-V − t-R. Where the lines part, one of them is off.",
+  "deltaHint": "The pair's feed − return against the heat pump's t-V − t-R. Yours also covers the pipes outside, so the two differ a little; a large or growing gap means one of them is off.",
   "deltaEmpty": "No ΔT recorded yet.",
   "ownPair": "Own pair",
   "rocon": "RoCon",
@@ -29,11 +29,15 @@
   "unsteady": "The difference varies a lot. Wait until the pipe's temperature has settled, for example with the pump running in standby.",
   "setOffset": "Offset for {$name}",
   "standby": "Standby check",
-  "standbyHint": "With the pump running and nothing heating, feed and return should read the same. The ΔT left is the sensors' offset.",
+  "standbyHint": "With the pump running and the compressor off, the water still flows through the outdoor unit and loses heat there. The ΔT is that loss plus the sensors' offset: calibrate the pair on one pipe first, then what is left is the loss.",
   "standbyEmpty": "No standby periods in the last 7 days.",
   "from": "From",
   "duration": "Duration",
   "flow": "Flow (l/h)",
   "meanRocon": "Mean ΔT RoCon",
-  "meanOwn": "Mean ΔT own pair"
+  "meanOwn": "Mean ΔT own pair",
+  "loss": "Loss",
+  "meanLoss": "Mean loss own pair",
+  "lostWeek": "Lost outside the runs, 7 days",
+  "lostValue": "{$total} ({$perDay} a day)"
 }

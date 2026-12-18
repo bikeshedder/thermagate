@@ -11,7 +11,7 @@
   "feed": "Vorlauf",
   "return": "Rücklauf",
   "delta": "ΔT der letzten 24 Stunden",
-  "deltaHint": "Vorlauf − Rücklauf des Paars im Vergleich mit t-V − t-R der Wärmepumpe. Laufen die Linien auseinander, liegt einer daneben.",
+  "deltaHint": "Vorlauf − Rücklauf des Paars im Vergleich mit t-V − t-R der Wärmepumpe. Dein Paar erfasst auch die Leitungen draußen, die beiden weichen also etwas ab; eine große oder wachsende Lücke heißt, dass einer daneben liegt.",
   "deltaEmpty": "Noch kein ΔT aufgezeichnet.",
   "ownPair": "Eigenes Paar",
   "rocon": "RoCon",
@@ -29,11 +29,15 @@
   "unsteady": "Die Differenz schwankt stark. Warten, bis sich die Temperatur am Rohr eingependelt hat, zum Beispiel bei laufender Pumpe im Standby.",
   "setOffset": "Offset für {$name}",
   "standby": "Standby-Prüfung",
-  "standbyHint": "Läuft die Pumpe, ohne dass etwas heizt, sollten Vor- und Rücklauf gleich messen. Das verbleibende ΔT ist der Offset der Sensoren.",
+  "standbyHint": "Läuft die Pumpe bei stehendem Verdichter, fließt das Wasser weiter durch die Außeneinheit und verliert dort Wärme. Das ΔT ist dieser Verlust plus der Offset der Sensoren: erst das Paar an einem Rohr kalibrieren, dann bleibt der Verlust übrig.",
   "standbyEmpty": "Keine Standby-Zeiträume in den letzten 7 Tagen.",
   "from": "Von",
   "duration": "Dauer",
   "flow": "Durchfluss (l/h)",
   "meanRocon": "Mittleres ΔT RoCon",
-  "meanOwn": "Mittleres ΔT eigenes Paar"
+  "meanOwn": "Mittleres ΔT eigenes Paar",
+  "loss": "Verlust",
+  "meanLoss": "Mittlerer Verlust eigenes Paar",
+  "lostWeek": "Verloren außerhalb der Läufe, 7 Tage",
+  "lostValue": "{$total} ({$perDay} pro Tag)"
 }

@@ -156,6 +156,12 @@ pub struct Summary {
     /// From the meters, if there are any
     #[serde(skip_serializing_if = "Option::is_none")]
     pub electricity: Option<Electricity>,
+    /// kWh the water lost outside the compressor's runs, from the external
+    /// pair (`[[heat_meter]]`) if it was recorded: with the compressor off
+    /// the pump still moves water through the outdoor unit. Includes the
+    /// pair's offset until it is calibrated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standby_loss: Option<f64>,
 }
 
 /// The metered electricity of a range, and the heat it made
@@ -286,8 +292,9 @@ fn cop(heat: f64, electricity: f64) -> Option<f64> {
     (electricity >= MIN_COP_KWH).then(|| (heat / electricity * 100.0).round() / 100.0)
 }
 
-/// A stretch with the pump running and nothing heating: the true delta T
-/// is about 0, so what the sensors show is their offset
+/// A stretch with the pump running and nothing heating: what the sensors
+/// show is their offset plus the heat the water loses on its way through
+/// the outdoor unit (and, for the external pair, the pipes outside)
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StandbyPeriod {
@@ -299,6 +306,8 @@ pub struct StandbyPeriod {
     pub delta_t: Option<f64>,
     /// The external pair's (`delta_t_ext`), mean
     pub delta_t_ext: Option<f64>,
+    /// kW lost, from the external pair (−`heat_power_ext`), mean
+    pub loss_ext: Option<f64>,
 }
 
 /// A run of the compressor with the pump's run-on after it
@@ -901,7 +910,9 @@ impl Ctx<'_> {
 
     /// The metered electricity in `from..to` and the heat, by mode. Heat
     /// outside the compressor's runs (start through run-on) counts 0 unless
-    /// the backup heater heats: the sensors' offset, not heat.
+    /// the backup heater heats: there the heat pump's sensors show mostly
+    /// their offset. The external pair's loss there is in
+    /// [`Summary::standby_loss`].
     fn electricity(&self, from: i64, to: i64) -> rusqlite::Result<Option<Electricity>> {
         if self.meters.is_empty() {
             return Ok(None);
@@ -1169,6 +1180,7 @@ impl Ctx<'_> {
         let return_ = minutes(RETURN)?;
         let backup_heater = minutes(BACKUP_HEATER)?;
         let delta_ext = minutes(DELTA_T_EXT)?;
+        let heat_ext = minutes(HEAT_POWER_EXT)?;
 
         let mut periods = Vec::new();
         for (a, b) in off {
@@ -1197,6 +1209,7 @@ impl Ctx<'_> {
                         flow: mean(&flow).map_or(0.0, |f| f.round()),
                         delta_t: mean(&delta).map(|d| (d * 100.0).round() / 100.0),
                         delta_t_ext: mean(&delta_ext).map(|d| (d * 100.0).round() / 100.0),
+                        loss_ext: mean(&heat_ext).map(|kw| round3(-kw)),
                     });
                 }
                 stretch.clear();
@@ -1310,7 +1323,37 @@ impl Ctx<'_> {
             outside_temp: buckets(OUTSIDE)?.and_then(|b| min_avg_max(&b, param_scale(OUTSIDE.1))),
             delta_t: buckets(DELTA_T)?.and_then(|b| min_avg_max(&b, derived_scale(DELTA_T.1))),
             electricity: self.electricity(from, to)?,
+            standby_loss: self.standby_loss(from, to)?,
         })
+    }
+
+    /// See [`Summary::standby_loss`]: the external pair's heat outside the
+    /// compressor's runs and the backup heater's heating, negated
+    fn standby_loss(&self, from: i64, to: i64) -> rusqlite::Result<Option<f64>> {
+        let tier = self.tier(from, to);
+        let len = TIERS[tier];
+        let heat = self.heat_buckets(tier, HEAT_POWER_EXT, from, to)?;
+        if heat.is_empty() {
+            return Ok(None);
+        }
+        let runs = self.spans(from - LOOKBACK, to)?.runs;
+        let backup_heater: Vec<i64> = match self.series_id(BACKUP_HEATER.0, BACKUP_HEATER.1)? {
+            Some(id) => self
+                .buckets(tier, id, from, to)?
+                .iter()
+                .filter(|b| b.acc.max > 0)
+                .map(|b| b.t)
+                .collect(),
+            None => Vec::new(),
+        };
+        let lost: f64 = heat
+            .iter()
+            .filter(|(t, _)| !backup_heater.contains(t))
+            .map(|(t, kw)| {
+                -kw * len as f64 / 3600.0 * (1.0 - Self::in_runs(&runs, self.now, *t, len))
+            })
+            .sum();
+        Ok(Some(round3(lost)))
     }
 }
 
@@ -1411,6 +1454,7 @@ mod tests {
         let mode = db.series_id("hg1", "mode").unwrap();
         let counter = db.series_id("meter_outdoor", "energy").unwrap();
         let heat = db.series_id(derived::DEVICE, "heat_power_phx").unwrap();
+        let heat_ext = db.series_id(derived::DEVICE, "heat_power_ext").unwrap();
         let compressor = db.series_id("outdoor", "status_compressor").unwrap();
         let (heating, defrost, hot_water, no_request) = (Some(1), Some(3), Some(4), Some(0));
         let bucket = |t, raw| Bucket {
@@ -1447,8 +1491,17 @@ mod tests {
                     bucket(T0, 6000),
                     bucket(T0 + 600, -1200),
                     bucket(T0 + 1800, 3000),
-                    // standby, long after the run-on: the sensors' offset
+                    // standby, long after the run-on: mostly the sensors' offset
                     bucket(T0 + 5000, -3000),
+                    // the external pair: in the run, and the loss in standby
+                    Bucket {
+                        series: heat_ext,
+                        ..bucket(T0, 6000)
+                    },
+                    Bucket {
+                        series: heat_ext,
+                        ..bucket(T0 + 5000, -3000)
+                    },
                 ],
                 vec![],
                 vec![],
@@ -1476,7 +1529,10 @@ mod tests {
             meters: &meters,
             now: T0 + 86400,
         };
-        let e = ctx.summary(T0, T0 + 86400).unwrap().electricity.unwrap();
+        let summary = ctx.summary(T0, T0 + 86400).unwrap();
+        // 3 kW for a minute outside the run
+        assert_eq!(summary.standby_loss, Some(0.05));
+        let e = summary.electricity.unwrap();
         assert_eq!(e.parts, [Part::OutdoorUnit]);
         assert_eq!(e.missing, [Part::IndoorUnit, Part::BackupHeater]);
         assert_eq!(e.total, Some(1.04));
@@ -1495,7 +1551,8 @@ mod tests {
         assert_eq!(e.heat.heat_by_mode.defrost, -0.02);
         assert_eq!(e.heat.heat_by_mode.standby, 0.0);
         assert_eq!(e.heat.cop, Some(0.13));
-        assert!(e.ext.is_none());
+        let ext = e.ext.unwrap();
+        assert_eq!((ext.heat, ext.heat_by_mode.standby), (Some(0.1), 0.0));
         // the defrost counts toward the heating it interrupted
         assert_eq!(
             e.heat.cop_by_mode,
@@ -1599,6 +1656,8 @@ mod tests {
         let raw = |series: i64, param: &str, value: f64, t: i64| {
             let factor = if param == "delta_t_ext" {
                 100.0
+            } else if param == "heat_power_ext" {
+                1000.0
             } else {
                 10f64.powi(scale(catalog.param_by_name(param).unwrap()) as i32)
             };
@@ -1616,6 +1675,7 @@ mod tests {
         ]
         .map(|p| db.series_id("hg1", p).unwrap());
         let ext = db.series_id(derived::DEVICE, "delta_t_ext").unwrap();
+        let ext_heat = db.series_id(derived::DEVICE, "heat_power_ext").unwrap();
         let mut samples = Vec::new();
         // stopped at T0: the run-on lasts until T0 + 900 at the latest
         for m in 0..60 {
@@ -1625,6 +1685,7 @@ mod tests {
             samples.push(raw(feed, "feed_temp_phx", 30.3, t));
             samples.push(raw(return_, "return_flow_temp", 31.5, t));
             samples.push(raw(ext, "delta_t_ext", -0.1, t));
+            samples.push(raw(ext_heat, "heat_power_ext", -0.228, t));
             samples.push(raw(
                 buh,
                 "buh_current_output",
@@ -1659,6 +1720,7 @@ mod tests {
                     flow: 1960.0,
                     delta_t: Some(-1.2),
                     delta_t_ext: Some(-0.1),
+                    loss_ext: Some(0.228),
                 },
                 StandbyPeriod {
                     from: T0 + 2460,
@@ -1666,6 +1728,7 @@ mod tests {
                     flow: 1960.0,
                     delta_t: Some(-1.2),
                     delta_t_ext: Some(-0.1),
+                    loss_ext: Some(0.228),
                 },
             ]
         );

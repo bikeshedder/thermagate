@@ -22,7 +22,7 @@ import type { JSX } from "@solidjs/web";
 import { Crosshair as CrosshairIcon, ChartLine as ChartLineIcon, Moon as MoonIcon, Thermometer as ThermometerIcon } from "lucide";
 import { Loading, Show, createMemo, createSignal } from "solid-js";
 import { useLive, useNow } from "../components/dashboard/live";
-import { DAY, type StandbyPeriod, align, fetchSeries, fetchStandby } from "../components/dashboard/stats";
+import { DAY, type StandbyPeriod, align, fetchSeries, fetchStandby, fetchSummary, lowest } from "../components/dashboard/stats";
 import { calibrate, suggestedOffset } from "../components/sensors/calibration";
 import { type SensorInfo, useCatalog } from "../contexts/catalog";
 import { t } from "../i18n";
@@ -105,7 +105,7 @@ function DeltaCard(): JSX.Element {
     const ext = own?.find((s) => s.param === "delta_t_ext");
     const feed = rocon?.find((s) => s.param === "feed_temp_phx");
     const ret = rocon?.find((s) => s.param === "return_flow_temp");
-    if (!ext?.points.length || !feed?.points.length || !ret?.points.length) return null;
+    if (!feed?.points.length || !ret?.points.length) return null;
     // the heat pump's t-V − t-R per bucket, as a series of its own
     const returns = new Map(ret.points.map((p) => [p[0], p[1]]));
     const roconDelta = {
@@ -116,7 +116,9 @@ function DeltaCard(): JSX.Element {
         return r === undefined ? [] : [[p[0], p[1] - r, p[1] - r, p[1] - r] as [number, number, number, number]];
       }),
     };
-    const { times, values } = align([ext, roconDelta]);
+    // the own pair only where it was recorded: NaN elsewhere, so its line starts there
+    const pair = ext?.points.length ? ext : { ...roconDelta, param: "delta_t_ext", points: [] };
+    const { times, values } = align([pair, roconDelta]);
     return {
       times: times.map((s) => s * 1000),
       series: [
@@ -140,7 +142,7 @@ function DeltaCard(): JSX.Element {
               kind="line"
               times={d().times}
               series={d().series}
-              min={Math.floor(Math.min(0, ...d().series.flatMap((s) => s.values)))}
+              min={Math.floor(lowest(d().series.flatMap((s) => s.values)))}
               format={kelvin}
               timeFormat={timeFormat}
               height="220px"
@@ -230,14 +232,27 @@ function CalibrationCard(): JSX.Element {
   );
 }
 
-/** The last week's standby periods: with nothing heating, delta T is the sensors' offset */
+/**
+ * The last week's standby periods: with nothing heating, delta T is the
+ * sensors' offset plus what the water loses outdoors. With a calibrated pair
+ * that loss is what is left, worked out per period and over the week.
+ */
 function StandbyCard(): JSX.Element {
   const locale = useLocale();
+  const { catalog } = useCatalog();
+  const metered = () => catalog().heatMeter != null;
   const time = useNow(600);
   const periods = createMemo(async () => {
     const to = time();
     return ((await fetchStandby(to - 7 * DAY, to).catch(() => null)) ?? []).toReversed();
   });
+  /** kWh lost outside the runs over the 7 days: every such stretch, not only the steady periods */
+  const lost = createMemo(async () => {
+    const to = time();
+    return (await fetchSummary(to - 7 * DAY, to).catch(() => null))?.standbyLoss ?? null;
+  });
+  const watts = (kw: number | null) => (kw == null ? "–" : t("units.watt", { value: locale.number(kw * 1000, { maximumFractionDigits: 0 }) }));
+  const kwh = (v: number) => t("units.kilowattHour", { value: locale.number(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
   const k = (v: number | null) =>
     v == null ? "–" : t("units.kelvin", { value: locale.number(v, { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" }) });
   const when = (p: StandbyPeriod) => {
@@ -259,6 +274,7 @@ function StandbyCard(): JSX.Element {
     { key: "flow", header: t("sensors.flow"), cell: (p) => locale.number(p.flow, { maximumFractionDigits: 0 }), align: "end", hideNarrow: true },
     { key: "rocon", header: t("sensors.rocon"), cell: (p) => k(p.deltaT), align: "end", nowrap: true },
     { key: "own", header: t("sensors.ownPair"), cell: (p) => k(p.deltaTExt), align: "end", nowrap: true },
+    ...(metered() ? [{ key: "loss", header: t("sensors.loss"), cell: (p: StandbyPeriod) => watts(p.lossExt), align: "end" as const, nowrap: true }] : []),
   ];
   return (
     <Card title={t("sensors.standby")} icon={MoonIcon} level={2}>
@@ -270,6 +286,10 @@ function StandbyCard(): JSX.Element {
               items={[
                 { label: t("sensors.meanRocon"), value: k(mean((p) => p.deltaT)) },
                 { label: t("sensors.meanOwn"), value: k(mean((p) => p.deltaTExt)) },
+                ...(metered() ? [{ label: t("sensors.meanLoss"), value: watts(mean((p) => p.lossExt)) }] : []),
+                ...(metered() && lost() != null
+                  ? [{ label: t("sensors.lostWeek"), value: t("sensors.lostValue", { total: kwh(lost()!), perDay: kwh(lost()! / 7) }) }]
+                  : []),
               ]}
             />
             <Table label={t("sensors.standby")} columns={columns()} rows={periods()} rowKey={(p) => String(p.from)} density="compact" />

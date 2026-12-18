@@ -5,7 +5,7 @@ import { Loading, Show, createMemo, createSignal } from "solid-js";
 import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
 import { codeOf, useNow } from "./live";
-import { DAY, type Series, type States, align, fetchSeries, fetchStates } from "./stats";
+import { DAY, type Series, type States, align, fetchSeries, lowest, fetchStates } from "./stats";
 
 type Range = "day" | "week" | "month";
 const SPAN: Record<Range, number> = { day: DAY, week: 7 * DAY, month: 30 * DAY };
@@ -115,7 +115,7 @@ export function HistoryCard(): JSX.Element {
                 times={d().times}
                 series={d().series}
                 bands={d().bands}
-                min={Math.floor(Math.min(0, ...d().series.flatMap((s) => s.values)) / 5) * 5}
+                min={Math.floor(lowest(d().series.flatMap((s) => s.values)) / 5) * 5}
                 format={celsius}
                 timeFormat={timeFormat}
                 height="240px"

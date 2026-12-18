@@ -75,6 +75,8 @@ export const Summary = z.object({
   outsideTemp: MinAvgMax.nullable(),
   deltaT: MinAvgMax.nullable(),
   electricity: Electricity.optional(),
+  /** kWh lost outside the compressor's runs, from the heat meter's pair: offset included until it is calibrated */
+  standbyLoss: z.number().optional(),
 });
 export type Summary = z.infer<typeof Summary>;
 
@@ -108,6 +110,8 @@ export const StandbyPeriod = z.object({
   deltaT: z.number().nullable(),
   /** The external pair's */
   deltaTExt: z.number().nullable(),
+  /** kW lost, from the external pair */
+  lossExt: z.number().nullable(),
 });
 export type StandbyPeriod = z.infer<typeof StandbyPeriod>;
 
@@ -153,18 +157,27 @@ export function copPoints(series: Series): { x: number; y: number }[] {
 }
 
 /**
- * The series on one time axis: every bucket time of any series, a series
- * without a bucket there keeping its last value
+ * The series on one time axis: every bucket time of any series. A series
+ * without a bucket there keeps its last value within its own bucket, and is
+ * NaN beyond it (the chart's line breaks): before it was recorded, or where
+ * it wasn't
  */
 export function align(series: Series[]): { times: number[]; values: number[][] } {
   const times = [...new Set(series.flatMap((s) => s.points.map((p) => p[0])))].sort((a, b) => a - b);
   const values = series.map((s) => {
     const byTime = new Map(s.points.map((p) => [p[0], p[1]]));
-    let last = s.points[0]?.[1] ?? 0;
-    return times.map((t) => (last = byTime.get(t) ?? last));
+    let last: [number, number] | undefined;
+    return times.map((t) => {
+      const value = byTime.get(t);
+      if (value !== undefined) last = [t, value];
+      return last && t - last[0] < s.step ? last[1] : Number.NaN;
+    });
   });
   return { times, values };
 }
+
+/** The smallest of the values that are known, `floor` at most */
+export const lowest = (values: number[], floor = 0) => Math.min(floor, ...values.filter(Number.isFinite));
 
 export const HOUR = 60 * 60;
 export const DAY = 24 * HOUR;
