@@ -221,3 +221,11 @@ export const fetchSeries = (device: string, params: string[], from: number, to: 
 
 /** The changes of a state (mode, status_compressor) */
 export const fetchStates = (device: string, param: string, from: number, to: number) => get("history/states", { device, param, from, to }, States);
+
+/** A duration as a clock: 83 s → "01:23", 3 h 22 min 10 s → "3:22:10" */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const [h, m] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60)];
+  return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${two(m)}:${two(s % 60)}`;
+}

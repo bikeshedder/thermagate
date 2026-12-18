@@ -6,7 +6,7 @@ import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
 import { variantIcon } from "../enumOptions";
 import { useNow } from "./live";
-import { DAY, type Run, fetchCycles } from "./stats";
+import { DAY, type Run, clock, fetchCycles } from "./stats";
 
 type Range = "day" | "week";
 const SPAN: Record<Range, number> = { day: DAY, week: 7 * DAY };
@@ -46,9 +46,9 @@ export function CyclesCard(props: { metered: boolean }): JSX.Element {
   const kwh = (value: number | null) => (value == null ? "–" : locale.number(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const start = (run: Run) => {
     const d = new Date(run.start * 1000);
-    const clock = locale.time(d.getHours() * 60 + d.getMinutes());
-    if (range() === "day") return clock;
-    return `${new Intl.DateTimeFormat(locale.tag(), { weekday: "short" }).format(d)} ${clock}`;
+    const hm = locale.time(d.getHours() * 60 + d.getMinutes());
+    if (range() === "day") return hm;
+    return `${new Intl.DateTimeFormat(locale.tag(), { weekday: "short" }).format(d)} ${hm}`;
   };
   /** A defrost's COP says nothing: it takes heat from the water */
   const copText = (r: Run, value: number | null) =>
@@ -58,7 +58,7 @@ export function CyclesCard(props: { metered: boolean }): JSX.Element {
     {
       key: "duration",
       header: t("dashboard.cycles.duration"),
-      cell: (r) => (r.stop == null ? t("dashboard.cycles.running") : locale.timeSpan(Math.max(60, r.stop - r.start), 2)),
+      cell: (r) => (r.stop == null ? t("dashboard.cycles.running") : clock(r.stop - r.start)),
       nowrap: true,
     },
     {
@@ -82,6 +82,7 @@ export function CyclesCard(props: { metered: boolean }): JSX.Element {
     {
       key: "heat",
       header: t("dashboard.cycles.heat"),
+      unit: "kWh",
       cell: (r) => kwh(ext() ? r.heatExt : r.heat),
       align: "end",
     },
@@ -90,6 +91,7 @@ export function CyclesCard(props: { metered: boolean }): JSX.Element {
           {
             key: "electricity",
             header: t("dashboard.cycles.electricity"),
+            unit: "kWh",
             cell: (r: Run) => kwh(r.electricity),
             align: "end" as const,
           },

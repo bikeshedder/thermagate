@@ -29,6 +29,8 @@ export function HotWaterCard(): JSX.Element {
   const live = useLive();
   const locale = useLocale();
   const time = useNow(300);
+  /** The countdown's clock */
+  const tick = useNow(30);
   const history = createMemo(async () => {
     const to = time();
     const series = await fetchSeries("hg1", ["hot_water_temp_current"], to - 4 * HOUR, to).catch(() => []);
@@ -50,15 +52,23 @@ export function HotWaterCard(): JSX.Element {
     const now = current();
     if (below === undefined || now === undefined) return "–";
     if (now <= below) return t("dashboard.hotWater.due");
-    const rate = coolingRate(history());
+    const points = history();
+    // no history: nothing to say (the bus may be quiet)
+    if (points.length < 2) return "–";
+    const rate = coolingRate(points);
     if (rate === undefined) return t("dashboard.hotWater.notSoon");
     const seconds = (below - now) / rate;
     if (seconds > 2 * 24 * HOUR) return t("dashboard.hotWater.notSoon");
-    return t("dashboard.hotWater.inAbout", { time: locale.timeSpan(Math.max(60, Math.round(seconds / 600) * 600), 1) });
+    // to the minute
+    const at = Math.round((tick() + seconds) / 60) * 60;
+    const d = new Date(at * 1000);
+    const hm = locale.time(d.getHours() * 60 + d.getMinutes());
+    const today = new Date().toDateString() === d.toDateString();
+    const when = today ? hm : `${new Intl.DateTimeFormat(locale.tag(), { weekday: "short" }).format(d)} ${hm}`;
+    return t("dashboard.hotWater.at", { time: when, left: locale.duration(Math.max(1, Math.ceil((at - tick()) / 60))) });
   };
 
   const items = () => [
-    { label: t("dashboard.hotWater.target"), value: celsius(target()) },
     { label: t("dashboard.hotWater.reheatBelow"), value: celsius(threshold()) },
     { label: t("dashboard.hotWater.nextReheat"), value: <Loading fallback="–">{nextReheat()}</Loading> },
   ];
@@ -84,7 +94,8 @@ export function HotWaterCard(): JSX.Element {
           max={MAX_TARGET}
           valueText={celsius(current())}
           target={target()}
-          targetText={celsius(target())}
+          targetText={t("dashboard.hotWater.target", { value: celsius(target()) })}
+          showTarget
           tone="info"
         />
         <DescriptionList items={items()} />

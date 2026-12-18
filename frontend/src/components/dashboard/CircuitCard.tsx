@@ -1,10 +1,13 @@
-import { Card, DescriptionList, Grid, Stat, Stack, Text, useDevice, useLocale } from "@kiesel-ui/kiesel";
+import { Card, DescriptionList, Meter, Stat, Stack, useDevice, useLocale } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
-import { Heater as HeaterIcon, Home as HomeIcon, Thermometer as ThermometerIcon } from "lucide";
+import { Heater as HeaterIcon, Home as HomeIcon } from "lucide";
 import { Show, createEffect } from "solid-js";
 import { useSocket } from "../../contexts/socket";
 import { t } from "../../i18n";
 import { useLive } from "./live";
+
+/** The meter's scale until the circuit's max. supply is known */
+const DEFAULT_MAX = 60;
 
 /** What a room sensor that isn't connected reads */
 const NOT_CONNECTED = -40;
@@ -32,6 +35,7 @@ export function CircuitCard(props: { number: number }): JSX.Element {
   );
 
   const supply = () => (props.number === 1 ? live.number("hg1", "feed_temperature_current") : live.number(`hcm${props.number}`, "feed_temp_hc_current"));
+  const target = () => live.number(hc(), "feed_temp_hc_target");
   const room = () => {
     const value = live.number(hc(), "room_temp");
     return value === undefined || value <= NOT_CONNECTED ? undefined : value;
@@ -60,18 +64,20 @@ export function CircuitCard(props: { number: number }): JSX.Element {
   return (
     <Card title={t("dashboard.circuit.title", { n: props.number })} icon={HeaterIcon} level={2}>
       <Stack gap={4}>
-        <Grid min="120px" gap={4} fit stats>
-          <Stat
-            size={size()}
-            label={t("dashboard.circuit.supply")}
-            icon={ThermometerIcon}
-            value={celsius(supply())}
-            delta={<Text tone="muted">{t("dashboard.circuit.target", { value: celsius(live.number(hc(), "feed_temp_hc_target")) })}</Text>}
-          />
-          <Show when={room() !== undefined}>
-            <Stat size={size()} label={t("dashboard.circuit.room")} icon={HomeIcon} value={celsius(room())} />
-          </Show>
-        </Grid>
+        <Meter
+          size="lg"
+          label={t("dashboard.circuit.supply")}
+          value={supply() ?? 0}
+          max={live.number(hc(), "max_feed_temp") ?? DEFAULT_MAX}
+          valueText={celsius(supply())}
+          target={target()}
+          targetText={t("dashboard.circuit.target", { value: celsius(target()) })}
+          showTarget
+          tone="warning"
+        />
+        <Show when={room() !== undefined}>
+          <Stat size={size()} label={t("dashboard.circuit.room")} icon={HomeIcon} value={celsius(room())} />
+        </Show>
         <DescriptionList items={items()} />
       </Stack>
     </Card>
