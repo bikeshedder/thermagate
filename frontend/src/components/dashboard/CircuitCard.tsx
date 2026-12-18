@@ -13,7 +13,7 @@ const DEFAULT_MAX = 60;
 const NOT_CONNECTED = -40;
 
 /** Settings of a circuit the card shows: read when it opens (the values are read all the time) */
-const SETTINGS = ["heating_curve", "max_feed_temp"];
+const SETTINGS = ["weather_compensated", "heating_curve", "max_feed_temp"];
 
 /**
  * One heating circuit: its supply against the target, the room, and how it is set.
@@ -36,6 +36,15 @@ export function CircuitCard(props: { number: number }): JSX.Element {
 
   const supply = () => (props.number === 1 ? live.number("hg1", "feed_temperature_current") : live.number(`hcm${props.number}`, "feed_temp_hc_current"));
   const target = () => live.number(hc(), "feed_temp_hc_target");
+  /** How the supply target is set: by the heating curve or fixed */
+  const control = () => live.code(hc(), "weather_compensated");
+  const fixed = () => control() === "FeedTempFixed";
+  const controlLabel = () => {
+    if (fixed()) return t("dashboard.circuit.fixed");
+    if (control() === "WeatherCompensated") return t("dashboard.circuit.weather");
+    return "–";
+  };
+
   const room = () => {
     const value = live.number(hc(), "room_temp");
     return value === undefined || value <= NOT_CONNECTED ? undefined : value;
@@ -48,7 +57,9 @@ export function CircuitCard(props: { number: number }): JSX.Element {
   const short = (value: number | undefined) => (value === undefined ? "–" : locale.number(value, { maximumFractionDigits: 1 }));
 
   const items = () => [
-    { label: t("dashboard.circuit.curve"), value: n(live.number(hc(), "heating_curve"), 2) },
+    { label: t("dashboard.circuit.control"), value: controlLabel() },
+    // the curve does nothing while the supply is fixed
+    ...(fixed() ? [] : [{ label: t("dashboard.circuit.curve"), value: n(live.number(hc(), "heating_curve"), 2) }]),
     { label: t("dashboard.circuit.maxSupply"), value: celsius(live.number(hc(), "max_feed_temp")) },
     {
       label: t("dashboard.circuit.roomTargets"),
@@ -71,7 +82,7 @@ export function CircuitCard(props: { number: number }): JSX.Element {
           max={live.number(hc(), "max_feed_temp") ?? DEFAULT_MAX}
           valueText={celsius(supply())}
           target={target()}
-          targetText={t("dashboard.circuit.target", { value: celsius(target()) })}
+          targetText={t(fixed() ? "dashboard.circuit.targetFixed" : "dashboard.circuit.target", { value: celsius(target()) })}
           showTarget
           tone="warning"
         />
