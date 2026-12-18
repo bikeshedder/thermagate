@@ -288,7 +288,7 @@ pub struct Meters {
     pub meters: Vec<Meter>,
     /// The live COPs from the heat pump's heat
     pub cop: LiveCop,
-    /// The live COPs from the external pair's heat (`[heat]`)
+    /// The live COPs from the external pair's heat (`[[heat_meter]]`)
     pub cop_ext: LiveCop,
     started: Instant,
 }

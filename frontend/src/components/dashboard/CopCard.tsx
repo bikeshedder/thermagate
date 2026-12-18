@@ -63,7 +63,7 @@ function LiveCop(): JSX.Element {
   const locale = useLocale();
   const device = useDevice();
   const { catalog } = useCatalog();
-  const ext = () => catalog().heatPair != null;
+  const ext = () => catalog().heatMeter != null;
   const time = useNow(300);
   const data = createMemo(async () => {
     const to = time();
@@ -117,7 +117,7 @@ function LiveCop(): JSX.Element {
 function DailyCop(): JSX.Element {
   const locale = useLocale();
   const { catalog } = useCatalog();
-  const ext = () => catalog().heatPair != null;
+  const ext = () => catalog().heatMeter != null;
   const time = useNow(600);
   const days = createMemo(async () => {
     const to = time();

@@ -97,9 +97,12 @@ retention_5m = 365
 # # offset = -0.12
 # # stale_after = 120                  # s without a message: unknown
 #
-# A feed/return pair of them gives a second heat output (heat_power_ext,
-# volume flow × their difference) and its own COPs, next to the heat pump's.
+# A heat meter from a feed/return pair of them: a second heat output
+# (heat_power_ext, the heat pump's volume flow × their difference) and its own
+# COPs, next to the heat pump's. Only one for now.
 #
-# [heat]
+# [[heat_meter]]
+# id = "heat_pump"
+# name = "Heat pump"                   # shown in the UI
 # feed = "hp_feed"
 # return = "hp_return"

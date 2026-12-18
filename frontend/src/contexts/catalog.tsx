@@ -78,8 +78,8 @@ export type SensorInfo = { id: string; name: string | null; offset: number };
 export type Catalog = {
   params: CatalogParam[];
   sensors: SensorInfo[];
-  /** `[heat]`: the external feed/return pair, with its own heat and COPs */
-  heatPair: { feed: string; return: string } | null;
+  /** `[[heat_meter]]`: the heat meter from an external feed/return pair, with its own heat and COPs */
+  heatMeter: { id: string; name: string | null; feed: string; return: string } | null;
   /** The device menus: the heat pump's, and the template every external mixer gets (devices `hc` and `hcm`) */
   pages: { heatPump: CatalogPage[]; mixer: CatalogPage[] };
 };

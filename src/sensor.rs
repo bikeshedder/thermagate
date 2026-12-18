@@ -1,7 +1,7 @@
 //! External temperature sensors, read from MQTT (`[[sensor]]` in the
 //! config): sensors on the pipes that another program publishes. They are
-//! recorded and shown; a feed/return pair of them (`[heat]`) gives a heat
-//! output of its own next to the heat pump's.
+//! recorded and shown; a feed/return pair of them (`[[heat_meter]]`) gives
+//! a heat output of its own next to the heat pump's.
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -52,11 +52,15 @@ pub struct SensorConfig {
     pub stale_after: f64,
 }
 
-/// `[heat]`: the external feed/return pair the second heat output is
-/// worked out from
+/// `[[heat_meter]]`: a heat meter worked out from a feed/return pair of
+/// sensors and the heat pump's volume flow. Only one for now: the flow is
+/// the heat pump's, so a second pair would have nothing to measure with.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct HeatConfig {
+pub struct HeatMeterConfig {
+    pub id: String,
+    /// Shown in the UI
+    pub name: Option<String>,
     pub feed: String,
     #[serde(rename = "return")]
     pub return_: String,
@@ -74,22 +78,33 @@ pub enum SensorConfigError {
     InvalidPointer(String, String),
     #[error("sensor `{0}`: `stale_after` must be positive")]
     InvalidStaleAfter(String),
-    #[error("[heat] names `{0}`, which is no [[sensor]]")]
-    UnknownSensor(String),
-    #[error("[heat] needs two different sensors for feed and return")]
-    SameSensor,
+    #[error("heat meter id `{0}`: only a–z, 0–9 and _")]
+    InvalidHeatMeterId(String),
+    #[error("only one [[heat_meter]] for now: its flow is the heat pump's")]
+    TooManyHeatMeters,
+    #[error("heat meter `{0}` names `{1}`, which is no [[sensor]]")]
+    UnknownSensor(String, String),
+    #[error("heat meter `{0}` needs two different sensors for feed and return")]
+    SameSensor(String),
 }
 
-/// Checks the sensors and the pair `[heat]` names
-pub fn check(sensors: &[SensorConfig], heat: Option<&HeatConfig>) -> Result<(), SensorConfigError> {
+/// An id: a–z, 0–9 and _
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Checks the sensors and the heat meters' pairs
+pub fn check(
+    sensors: &[SensorConfig],
+    heat_meters: &[HeatMeterConfig],
+) -> Result<(), SensorConfigError> {
     let mut ids = HashSet::new();
     for sensor in sensors {
         let id = &sensor.id;
-        if id.is_empty()
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        {
+        if !valid_id(id) {
             return Err(SensorConfigError::InvalidId(id.clone()));
         }
         if !ids.insert(id.as_str()) {
@@ -113,14 +128,23 @@ pub fn check(sensors: &[SensorConfig], heat: Option<&HeatConfig>) -> Result<(), 
             return Err(SensorConfigError::InvalidStaleAfter(id.clone()));
         }
     }
-    if let Some(heat) = heat {
-        for id in [&heat.feed, &heat.return_] {
+    if heat_meters.len() > 1 {
+        return Err(SensorConfigError::TooManyHeatMeters);
+    }
+    for meter in heat_meters {
+        if !valid_id(&meter.id) {
+            return Err(SensorConfigError::InvalidHeatMeterId(meter.id.clone()));
+        }
+        for id in [&meter.feed, &meter.return_] {
             if !ids.contains(id.as_str()) {
-                return Err(SensorConfigError::UnknownSensor(id.clone()));
+                return Err(SensorConfigError::UnknownSensor(
+                    meter.id.clone(),
+                    id.clone(),
+                ));
             }
         }
-        if heat.feed == heat.return_ {
-            return Err(SensorConfigError::SameSensor);
+        if meter.feed == meter.return_ {
+            return Err(SensorConfigError::SameSensor(meter.id.clone()));
         }
     }
     Ok(())
@@ -247,11 +271,13 @@ mod tests {
         stale_after = 90
     "#;
 
-    fn heat(feed: &str, return_: &str) -> HeatConfig {
-        HeatConfig {
+    fn heat(feed: &str, return_: &str) -> Vec<HeatMeterConfig> {
+        vec![HeatMeterConfig {
+            id: "heat_pump".into(),
+            name: None,
             feed: feed.into(),
             return_: return_.into(),
-        }
+        }]
     }
 
     #[test]
@@ -260,31 +286,45 @@ mod tests {
         assert_eq!(pair[0].unit, SensorUnit::C);
         assert_eq!(pair[0].stale_after, 120.0);
         assert_eq!(pair[1].offset, -0.25);
-        assert_eq!(check(&pair, Some(&heat("hp_feed", "hp_return"))), Ok(()));
+        assert_eq!(check(&pair, &heat("hp_feed", "hp_return")), Ok(()));
         assert_eq!(
-            check(&pair, Some(&heat("hp_feed", "nope"))),
-            Err(SensorConfigError::UnknownSensor("nope".into()))
+            check(&pair, &heat("hp_feed", "nope")),
+            Err(SensorConfigError::UnknownSensor(
+                "heat_pump".into(),
+                "nope".into()
+            ))
         );
         assert_eq!(
-            check(&pair, Some(&heat("hp_feed", "hp_feed"))),
-            Err(SensorConfigError::SameSensor)
+            check(&pair, &heat("hp_feed", "hp_feed")),
+            Err(SensorConfigError::SameSensor("heat_pump".into()))
         );
+        let two = [heat("hp_feed", "hp_return"), heat("hp_return", "hp_feed")].concat();
+        assert_eq!(
+            check(&pair, &two),
+            Err(SensorConfigError::TooManyHeatMeters)
+        );
+        let mut meter = heat("hp_feed", "hp_return");
+        meter[0].id = "Heat pump".into();
+        assert!(matches!(
+            check(&pair, &meter),
+            Err(SensorConfigError::InvalidHeatMeterId(_))
+        ));
         let mut twice = pair.clone();
         twice[1].id = "hp_feed".into();
         assert_eq!(
-            check(&twice, None),
+            check(&twice, &[]),
             Err(SensorConfigError::DuplicateId("hp_feed".into()))
         );
         let mut wildcard = pair.clone();
         wildcard[0].topic = "nrg/ds18b20/#".into();
         assert!(matches!(
-            check(&wildcard, None),
+            check(&wildcard, &[]),
             Err(SensorConfigError::InvalidTopic(..))
         ));
         let mut id = pair;
         id[0].id = "Feed".into();
         assert!(matches!(
-            check(&id, None),
+            check(&id, &[]),
             Err(SensorConfigError::InvalidId(_))
         ));
     }

@@ -79,8 +79,8 @@ function EnergyChart(props: { from: number; days: Day[]; week: Summary | null })
   const cop = () => (electrical() >= MIN_COP_KWH ? copText(heat() / electrical()) : "–");
   const metered = () => props.week?.electricity;
   const { catalog } = useCatalog();
-  /** `[heat]`: the external pair's COPs, the heat pump's beside them */
-  const ext = () => catalog().heatPair != null;
+  /** `[[heat_meter]]`: the external pair's COPs, the heat pump's beside them */
+  const ext = () => catalog().heatMeter != null;
   const main = (e: Electricity): HeatFigures => (ext() && e.ext ? e.ext : e);
   return (
     <Stack gap={4}>

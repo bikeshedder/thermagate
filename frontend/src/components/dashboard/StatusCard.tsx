@@ -25,8 +25,8 @@ export function StatusCard(): JSX.Element {
   const live = useLive();
   const locale = useLocale();
   const { params, catalog } = useCatalog();
-  /** `[heat]`: the external pair's heat and COPs come first, the heat pump's beside them */
-  const ext = () => catalog().heatPair != null;
+  /** `[[heat_meter]]`: the external pair's heat and COPs come first, the heat pump's beside them */
+  const ext = () => catalog().heatMeter != null;
   const time = useNow(60);
   const device = useDevice();
   const narrow = () => device.narrow();

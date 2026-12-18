@@ -34,7 +34,7 @@ use crate::{
     model::value::Value,
     mqtt::{self, Publisher},
     selection::{self, Tier},
-    sensor::{self, HeatConfig, Sensors},
+    sensor::{self, HeatMeterConfig, Sensors},
     web::{self, ParamInfo, ParamUpdate, SensorsInfo, run_server},
 };
 
@@ -144,13 +144,13 @@ pub struct Params {
     meters: Option<Arc<tokio::sync::Mutex<Meters>>>,
     /// The external sensors, if there are any
     sensors: Option<Arc<tokio::sync::Mutex<Sensors>>>,
-    /// `[heat]`: the external pair and the latest volume flow
+    /// `[[heat_meter]]`: the external pair and the latest volume flow
     ext_heat: Option<Arc<tokio::sync::Mutex<ExtHeat>>>,
 }
 
 /// What the external pair's heat is worked out from, next to the sensors
 struct ExtHeat {
-    config: HeatConfig,
+    config: HeatMeterConfig,
     /// l/h, and when it came
     flow: Option<(f64, Instant)>,
     /// The heat was known last time: unknown is published once
@@ -347,7 +347,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
         meters,
         sensors: (!config.sensor.is_empty())
             .then(|| Arc::new(tokio::sync::Mutex::new(Sensors::new(&config.sensor)))),
-        ext_heat: config.heat.clone().map(|config| {
+        ext_heat: config.heat_meter.first().cloned().map(|config| {
             Arc::new(tokio::sync::Mutex::new(ExtHeat {
                 config,
                 flow: None,
@@ -423,7 +423,7 @@ pub async fn cmd(config: Config, catalog: Catalog) -> Result<(), Box<dyn std::er
             can,
             scanner,
             history,
-            SensorsInfo::new(&config.sensor, config.heat.as_ref()),
+            SensorsInfo::new(&config.sensor, config.heat_meter.first()),
         ) => {}
         () = shutdown_signal() => info!("Shutting down"),
     }

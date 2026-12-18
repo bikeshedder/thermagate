@@ -174,7 +174,7 @@ pub struct Electricity {
     /// metered, else after the plate heat exchanger (the compressor's)
     #[serde(flatten)]
     pub heat: HeatFigures,
-    /// From the external pair (`[heat]`), if it was recorded
+    /// From the external pair (`[[heat_meter]]`), if it was recorded
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ext: Option<HeatFigures>,
 }

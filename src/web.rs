@@ -48,8 +48,8 @@ struct Assets;
 #[serde(rename_all = "camelCase")]
 pub struct SensorsInfo {
     pub sensors: Vec<SensorInfo>,
-    /// `[heat]`: the external feed/return pair
-    pub heat_pair: Option<HeatPair>,
+    /// `[[heat_meter]]`: the external feed/return pair
+    pub heat_meter: Option<HeatMeterInfo>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,7 +61,9 @@ pub struct SensorInfo {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct HeatPair {
+pub struct HeatMeterInfo {
+    pub id: String,
+    pub name: Option<String>,
     pub feed: String,
     #[serde(rename = "return")]
     pub return_: String,
@@ -70,7 +72,7 @@ pub struct HeatPair {
 impl SensorsInfo {
     pub fn new(
         sensors: &[crate::sensor::SensorConfig],
-        heat: Option<&crate::sensor::HeatConfig>,
+        heat_meter: Option<&crate::sensor::HeatMeterConfig>,
     ) -> Self {
         Self {
             sensors: sensors
@@ -81,7 +83,9 @@ impl SensorsInfo {
                     offset: s.offset,
                 })
                 .collect(),
-            heat_pair: heat.map(|h| HeatPair {
+            heat_meter: heat_meter.map(|h| HeatMeterInfo {
+                id: h.id.clone(),
+                name: h.name.clone(),
                 feed: h.feed.clone(),
                 return_: h.return_.clone(),
             }),

@@ -16,8 +16,8 @@ export function RunsCard(props: { metered: boolean }): JSX.Element {
   const locale = useLocale();
   const device = useDevice();
   const { params, catalog } = useCatalog();
-  /** `[heat]`: the external pair's heat and COP, the heat pump's COP beside them */
-  const ext = () => catalog().heatPair != null;
+  /** `[[heat_meter]]`: the external pair's heat and COP, the heat pump's COP beside them */
+  const ext = () => catalog().heatMeter != null;
   const time = useNow(120);
   const runs = createMemo(async () => {
     const to = time();

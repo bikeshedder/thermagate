@@ -91,7 +91,7 @@ pub struct Publisher {
     language: Language,
     /// A meter is configured: the live COPs are published
     metered: bool,
-    /// `[heat]` is configured: the external pair's values are published
+    /// `[[heat_meter]]` is configured: the external pair's values are published
     ext_heat: bool,
 }
 
@@ -138,7 +138,7 @@ impl Publisher {
                 name: config.device.name.clone(),
                 language: config.language,
                 metered: !config.meter.is_empty(),
-                ext_heat: config.heat.is_some(),
+                ext_heat: !config.heat_meter.is_empty(),
             },
             commands,
         ))

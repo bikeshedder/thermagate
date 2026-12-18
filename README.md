@@ -151,15 +151,19 @@ Their live values show under the device `sensor` (`sensor/<id>`, the offset appl
 
 **Calibrating:** clip two sensors onto the same pipe for a while; the difference they show is their offset. Put it as `offset` on one of them. The Sensors page (under Tools) computes it from the last 10, 30 or 60 minutes and shows the line to put into the config.
 
-**A second heat output:** a feed/return pair of them, named in `[heat]`, gives `derived/delta_t_ext` and `derived/heat_power_ext` (the RoCon's volume flow × their difference), recorded and in Home Assistant, next to the heat pump's own `heat_power_phx`. Comparing the two shows a sensor that is off. With a meter, the pair gets its own COPs too: `derived/cop_ext` and `derived/cop_run_ext` live, `ext` in the summaries' `electricity`, and `heatExt`/`copExt` for each run. The pair's heat also ends a run's run-on.
+**A heat meter:** a feed/return pair of them, named in a `[[heat_meter]]`, gives `derived/delta_t_ext` and `derived/heat_power_ext` (the RoCon's volume flow × their difference), recorded and in Home Assistant, next to the heat pump's own `heat_power_phx`. Comparing the two shows a sensor that is off. With a meter, the pair gets its own COPs too: `derived/cop_ext` and `derived/cop_run_ext` live, `ext` in the summaries' `electricity`, and `heatExt`/`copExt` for each run. The pair's heat also ends a run's run-on.
 
 Outside the compressor's runs (start through run-on) heat counts 0 in the summaries and runs unless the backup heater heats: with the pump running and nothing heating, a delta T other than 0 is the sensors' offset. The dashboard then shows the pair's heat and COPs, the heat pump's own beside them; the Sensors page draws both delta Ts and lists the standby check.
 
 ```toml
-[heat]
+[[heat_meter]]
+id = "heat_pump"
+name = "Heat pump"   # optional, shown in the UI
 feed = "hp_feed"
 return = "hp_return"
 ```
+
+Only one heat meter for now: the volume flow is the heat pump's, so a pair on a mixer circuit would have nothing to measure with.
 
 ## Home Assistant
 

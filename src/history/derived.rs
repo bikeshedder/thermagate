@@ -152,7 +152,7 @@ pub static COP_RUN: Derived = Derived {
     condition: None,
 };
 
-/// The external pair's feed − return (`[heat]`): not paired from params,
+/// The external pair's feed − return (`[[heat_meter]]`): not paired from params,
 /// worked out in the gateway from the sensors
 pub static DELTA_T_EXT: Derived = Derived {
     name: "delta_t_ext",

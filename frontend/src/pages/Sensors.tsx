@@ -37,7 +37,7 @@ export function Sensors() {
         <Show when={catalog().sensors.length > 0} fallback={<Callout tone="note">{t("sensors.none")}</Callout>}>
           <Stack gap={5}>
             <LiveCard />
-            <Show when={catalog().heatPair}>
+            <Show when={catalog().heatMeter}>
               <DeltaCard />
             </Show>
             <Grid columns={useDevice().narrow() ? 1 : [1, 1]} gap={5}>
@@ -61,7 +61,7 @@ function LiveCard(): JSX.Element {
   const locale = useLocale();
   const kelvin = (v: number) => t("units.kelvin", { value: locale.number(v, { minimumFractionDigits: 2, maximumFractionDigits: 3, signDisplay: "exceptZero" }) });
   const role = (id: string) => {
-    const pair = catalog().heatPair;
+    const pair = catalog().heatMeter;
     if (pair?.feed === id) return <Tag tone="warning">{t("sensors.feed")}</Tag>;
     if (pair?.return === id) return <Tag tone="info">{t("sensors.return")}</Tag>;
     return null;
@@ -162,8 +162,8 @@ function CalibrationCard(): JSX.Element {
   // the pair until another sensor is chosen
   const [chosenReference, setReference] = createSignal<string>();
   const [chosenOther, setOther] = createSignal<string>();
-  const reference = () => chosenReference() ?? catalog().heatPair?.feed ?? sensors()[0]?.id ?? "";
-  const other = () => chosenOther() ?? catalog().heatPair?.return ?? sensors()[1]?.id ?? "";
+  const reference = () => chosenReference() ?? catalog().heatMeter?.feed ?? sensors()[0]?.id ?? "";
+  const other = () => chosenOther() ?? catalog().heatMeter?.return ?? sensors()[1]?.id ?? "";
   const [window, setWindow] = createSignal<Window>("10");
   const time = useNow(30);
   const result = createMemo(async () => {

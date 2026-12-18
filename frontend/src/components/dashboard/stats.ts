@@ -43,7 +43,7 @@ const Electricity = HeatFigures.extend({
   /** kWh of all meters */
   total: z.number().nullable(),
   byMode: ByMode,
-  /** The same from the external pair (`[heat]`), if it was recorded */
+  /** The same from the external pair (`[[heat_meter]]`), if it was recorded */
   ext: HeatFigures.optional(),
 });
 export type Electricity = z.infer<typeof Electricity>;
