@@ -1,4 +1,4 @@
-import { Card, Schematic, type SchematicPartState } from "@kiesel-ui/kiesel";
+import { Card, Meter, Schematic, type SchematicPartState, Stack, useLocale } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { Waypoints as WaypointsIcon } from "lucide";
 import { t } from "../../i18n";
@@ -56,9 +56,17 @@ function drawing(): JSX.Element {
   );
 }
 
-/** Where the heat goes: the circuit with its temperatures, flow and what runs */
+/** The supply meter's scale: as the hot water tank's */
+const MAX_SUPPLY = 70;
+
+/** Where the heat goes: the circuit with its temperatures, flow and what runs, and the heat pump's supply against its target */
 export function FlowCard(): JSX.Element {
   const live = useLive();
+  const locale = useLocale();
+  const celsius = (value: number | undefined) =>
+    t("units.celsius", { value: value === undefined ? "–" : locale.number(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
+  const supply = () => live.number("hg1", "feed_temperature_current");
+  const target = () => live.number("hg1", "feed_temperature_target");
   const on = (v: boolean | undefined): SchematicPartState => (v ? "active" : "idle");
   const mode = () => live.code("hg1", "mode");
   const flow = () => live.number("hg1", "volume_flow");
@@ -68,22 +76,107 @@ export function FlowCard(): JSX.Element {
 
   return (
     <Card title={t("dashboard.flow.title")} icon={WaypointsIcon} level={2}>
-      <Schematic label={t("dashboard.flow.title")} width={W} height={H} drawing={drawing()}>
-        <Schematic.Value x={75} y={56} placement="top" label={t("dashboard.flow.outside")} value={value("hg1", "outside_temp")} digits={1} unit={unitSymbol("C")} loading={loading("hg1", "outside_temp")} />
-        <Schematic.Value x={188} y={94} placement="bottom" label={t("dashboard.flow.heatPump")} value={value("hg1", "feed_temp_phx")} digits={1} unit={unitSymbol("C")} loading={loading("hg1", "feed_temp_phx")} />
-        <Schematic.Value x={296} y={86} placement="top" label={t("dashboard.flow.supply")} value={value("hg1", "feed_temperature_current")} digits={1} unit={unitSymbol("C")} loading={loading("hg1", "feed_temperature_current")} />
-        <Schematic.Value x={352} y={135} placement="end" label={t("dashboard.flow.valve")} value={valve() ?? null} unit={unitSymbol("%")} loading={loading("hg1", "mix_3uvdhw")} />
-        <Schematic.Value x={555} y={36} placement="top" label={t("dashboard.flow.target")} value={value("hg1", "feed_temperature_target")} digits={1} unit={unitSymbol("C")} loading={loading("hg1", "feed_temperature_target")} />
-        <Schematic.Value x={530} y={205} label={t("dashboard.flow.hotWater")} value={value("hg1", "hot_water_temp_current")} digits={1} unit={unitSymbol("C")} loading={loading("hg1", "hot_water_temp_current")} />
-        <Schematic.Value x={400} y={260} label={t("dashboard.flow.return")} value={value("hg1", "return_flow_temp")} digits={1} unit={unitSymbol("C")} loading={loading("hg1", "return_flow_temp")} />
-        <Schematic.Value x={260} y={278} placement="bottom" label={t("dashboard.flow.flow")} value={flow() ?? null} unit={unitSymbol("l/h")} loading={loading("hg1", "volume_flow")} />
-        <Schematic.Part target="outdoor" label={t("dashboard.flow.outdoorUnit")} state={live.number("hg1", "current_error") ? "fault" : on(live.bool("outdoor", "status_compressor"))} />
-        <Schematic.Part target="heater" label={t("dashboard.flow.backupHeater")} state={on((live.number("hg1", "buh_current_output") ?? 0) > 0)} />
-        <Schematic.Part target="valve" label={t("dashboard.flow.valve")} state={on((valve() ?? 0) > 0)} />
-        <Schematic.Part target="circuits" label={t("dashboard.flow.circuits")} state={on(mode() === "Heating" || mode() === "Cooling")} />
-        <Schematic.Part target="tank" label={t("dashboard.flow.tank")} state={on(mode() === "HotWater")} />
-        <Schematic.Part target="pump" label={t("dashboard.flow.pump")} state={on((flow() ?? 0) > 0)} />
-      </Schematic>
+      <Stack gap={4}>
+        <Schematic label={t("dashboard.flow.title")} width={W} height={H} drawing={drawing()}>
+          <Schematic.Value
+            x={75}
+            y={56}
+            placement="top"
+            label={t("dashboard.flow.outside")}
+            value={value("hg1", "outside_temp")}
+            digits={1}
+            unit={unitSymbol("C")}
+            loading={loading("hg1", "outside_temp")}
+          />
+          <Schematic.Value
+            x={188}
+            y={94}
+            placement="bottom"
+            label={t("dashboard.flow.heatPump")}
+            value={value("hg1", "feed_temp_phx")}
+            digits={1}
+            unit={unitSymbol("C")}
+            loading={loading("hg1", "feed_temp_phx")}
+          />
+          <Schematic.Value
+            x={296}
+            y={86}
+            placement="top"
+            label={t("dashboard.flow.supply")}
+            value={value("hg1", "feed_temperature_current")}
+            digits={1}
+            unit={unitSymbol("C")}
+            loading={loading("hg1", "feed_temperature_current")}
+          />
+          <Schematic.Value
+            x={352}
+            y={135}
+            placement="end"
+            label={t("dashboard.flow.valve")}
+            value={valve() ?? null}
+            unit={unitSymbol("%")}
+            loading={loading("hg1", "mix_3uvdhw")}
+          />
+          <Schematic.Value
+            x={555}
+            y={36}
+            placement="top"
+            label={t("dashboard.flow.target")}
+            value={value("hg1", "feed_temperature_target")}
+            digits={1}
+            unit={unitSymbol("C")}
+            loading={loading("hg1", "feed_temperature_target")}
+          />
+          <Schematic.Value
+            x={530}
+            y={205}
+            label={t("dashboard.flow.hotWater")}
+            value={value("hg1", "hot_water_temp_current")}
+            digits={1}
+            unit={unitSymbol("C")}
+            loading={loading("hg1", "hot_water_temp_current")}
+          />
+          <Schematic.Value
+            x={400}
+            y={260}
+            label={t("dashboard.flow.return")}
+            value={value("hg1", "return_flow_temp")}
+            digits={1}
+            unit={unitSymbol("C")}
+            loading={loading("hg1", "return_flow_temp")}
+          />
+          <Schematic.Value
+            x={260}
+            y={278}
+            placement="bottom"
+            label={t("dashboard.flow.flow")}
+            value={flow() ?? null}
+            unit={unitSymbol("l/h")}
+            loading={loading("hg1", "volume_flow")}
+          />
+          <Schematic.Part
+            target="outdoor"
+            label={t("dashboard.flow.outdoorUnit")}
+            state={live.number("hg1", "current_error") ? "fault" : on(live.bool("outdoor", "status_compressor"))}
+          />
+          <Schematic.Part target="heater" label={t("dashboard.flow.backupHeater")} state={on((live.number("hg1", "buh_current_output") ?? 0) > 0)} />
+          <Schematic.Part target="valve" label={t("dashboard.flow.valve")} state={on((valve() ?? 0) > 0)} />
+          <Schematic.Part target="circuits" label={t("dashboard.flow.circuits")} state={on(mode() === "Heating" || mode() === "Cooling")} />
+          <Schematic.Part target="tank" label={t("dashboard.flow.tank")} state={on(mode() === "HotWater")} />
+          <Schematic.Part target="pump" label={t("dashboard.flow.pump")} state={on((flow() ?? 0) > 0)} />
+        </Schematic>
+        <Meter
+          size="lg"
+          label={t("dashboard.flow.heatPumpSupply")}
+          value={supply() ?? 0}
+          max={MAX_SUPPLY}
+          valueText={celsius(supply())}
+          target={target()}
+          targetText={t("dashboard.flow.targetValue", { value: celsius(target()) })}
+          showTarget
+          tone="warning"
+        />
+      </Stack>
     </Card>
   );
 }
