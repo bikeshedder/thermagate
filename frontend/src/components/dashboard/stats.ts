@@ -32,7 +32,11 @@ const HeatFigures = z.object({
   /** heat ÷ total, defrosts included */
   cop: z.number().nullable(),
   /** each defrost counted in the mode it interrupted */
-  copByMode: z.object({ heating: z.number().nullable(), hotWater: z.number().nullable(), cooling: z.number().nullable() }),
+  copByMode: z.object({
+    heating: z.number().nullable(),
+    hotWater: z.number().nullable(),
+    cooling: z.number().nullable(),
+  }),
 });
 export type HeatFigures = z.infer<typeof HeatFigures>;
 
@@ -80,14 +84,14 @@ export const Summary = z.object({
 });
 export type Summary = z.infer<typeof Summary>;
 
-/** A run of the compressor with the pump's run-on after it */
-export const CompressorRun = z.object({
+/** A part of a cycle – a defrost or the run between defrosts – or the whole cycle */
+export const Run = z.object({
   start: z.number(),
   /** null while it runs */
   stop: z.number().nullable(),
   /** The run-on's end; null while it goes on */
   end: z.number().nullable(),
-  /** Heating, HotWater or Cooling */
+  /** Heating, HotWater or Cooling; a part that is a defrost: Defrost */
   mode: z.string().nullable(),
   defrosts: z.number(),
   /** kWh */
@@ -99,6 +103,11 @@ export const CompressorRun = z.object({
   heatExt: z.number().nullable(),
   copExt: z.number().nullable(),
 });
+export type Run = z.infer<typeof Run>;
+
+/** A cycle of the compressor, from its start through the pump's run-on, defrosts included; `runs` its parts */
+export const Cycle = Run.extend({ runs: z.array(Run) });
+export type Cycle = z.infer<typeof Cycle>;
 
 /** A stretch with the pump running and nothing heating: the delta Ts are the sensors' offsets */
 export const StandbyPeriod = z.object({
@@ -117,7 +126,6 @@ export type StandbyPeriod = z.infer<typeof StandbyPeriod>;
 
 /** The standby periods from..to, oldest first */
 export const fetchStandby = (from: number, to: number) => get("history/standby", { from, to }, z.array(StandbyPeriod));
-export type CompressorRun = z.infer<typeof CompressorRun>;
 
 export const Day = Summary.extend({ date: z.string() });
 export type Day = z.infer<typeof Day>;
@@ -201,8 +209,8 @@ async function get<T>(route: string, query: Record<string, string | number>, sch
 /** The statistics of from..to */
 export const fetchSummary = (from: number, to: number) => get("history/summary", { from, to }, Summary);
 
-/** The compressor's runs that started from..to, oldest first */
-export const fetchRuns = (from: number, to: number) => get("history/runs", { from, to }, z.array(CompressorRun));
+/** The compressor's cycles that started from..to, oldest first */
+export const fetchCycles = (from: number, to: number) => get("history/cycles", { from, to }, z.array(Cycle));
 
 /** The statistics of each local day from..to touches */
 export const fetchDaily = (from: number, to: number) => get("history/daily", { from, to }, z.array(Day));
@@ -212,5 +220,4 @@ export const fetchSeries = (device: string, params: string[], from: number, to: 
   get("history/series", { device, param: params.join(","), from, to }, z.array(Series));
 
 /** The changes of a state (mode, status_compressor) */
-export const fetchStates = (device: string, param: string, from: number, to: number) =>
-  get("history/states", { device, param, from, to }, States);
+export const fetchStates = (device: string, param: string, from: number, to: number) => get("history/states", { device, param, from, to }, States);

@@ -198,12 +198,41 @@ pub struct HeatFigures {
     pub cop_by_mode: CopByMode,
 }
 
-/// The compressor's runs (start, stop, end of the run-on) and the heats
-/// over them, as (t, kW) buckets
+/// kWh of heat, of the external pair's heat and of electricity, unrounded
+type Figures = (Option<f64>, Option<f64>, Option<f64>);
+
+/// A run of the compressor, through its run-on
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+    start: i64,
+    /// `None` while it runs
+    stop: Option<i64>,
+    /// The end of the run-on; `None` while it goes on
+    end: Option<i64>,
+    /// The next run belongs to the same cycle
+    joined: bool,
+}
+
+/// A stop of the compressor up to this long (s) after a defrost ended is
+/// the defrost's: it ends the defrost with a pause of a few minutes
+const DEFROST_STOP: i64 = 120;
+
+/// Whether the stop at `stop` belongs to a defrost, the compressor starting
+/// again at `next` (or not)
+fn defrost_stop(defrosts: &[(i64, i64)], stop: i64, next: Option<i64>) -> bool {
+    defrosts
+        .iter()
+        .any(|(a, b)| *b >= stop - DEFROST_STOP && *a <= next.unwrap_or(stop))
+}
+
+/// The compressor's runs, cycle by cycle, and the heats over them, as (t,
+/// kW) buckets
 #[derive(Debug, Default)]
 struct Spans {
     tier: usize,
-    runs: Vec<(i64, Option<i64>, Option<i64>)>,
+    runs: Vec<Piece>,
+    /// The defrosts: (from, to)
+    defrosts: Vec<(i64, i64)>,
     heat: Vec<(i64, f64)>,
     heat_ext: Vec<(i64, f64)>,
 }
@@ -310,17 +339,20 @@ pub struct StandbyPeriod {
     pub loss_ext: Option<f64>,
 }
 
-/// A run of the compressor with the pump's run-on after it
+/// A run of the compressor with the pump's run-on after it, or a cycle of
+/// such runs (see [`Cycle`])
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct CompressorRun {
+pub struct Run {
     pub start: i64,
     /// When the compressor stopped; `None` while it runs
     pub stop: Option<i64>,
     /// When the run-on ended (the heat fell to 0.05 kW, at the latest 15
-    /// minutes after the stop); `None` while it goes on
+    /// minutes after the stop); `None` while it goes on. A run that the
+    /// next one of its cycle follows ends where that one starts.
     pub end: Option<i64>,
-    /// The mode it ran in the longest: Heating, HotWater or Cooling
+    /// The mode it ran in the longest: Heating, HotWater or Cooling; a run
+    /// that is mostly a defrost: Defrost
     pub mode: Option<String>,
     pub defrosts: u32,
     /// kWh of heat, from start to end (so far): the heat pump's sensors
@@ -331,6 +363,19 @@ pub struct CompressorRun {
     pub electricity: Option<f64>,
     pub cop: Option<f64>,
     pub cop_ext: Option<f64>,
+}
+
+/// A cycle of the compressor: from its start through the pump's run-on,
+/// defrosts included. The compressor may stop for a moment before a defrost
+/// and pauses for a few minutes after it; those stops don't end the cycle.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Cycle {
+    #[serde(flatten)]
+    pub total: Run,
+    /// Its parts, oldest first: each defrost – from its start until the
+    /// compressor heats again – and the runs between them
+    pub runs: Vec<Run>,
 }
 
 /// The statistics of a local day
@@ -566,9 +611,9 @@ impl History {
         .await
     }
 
-    /// The compressor's runs that started in `from..to`, oldest first
-    pub async fn runs(&self, from: i64, to: i64) -> Result<Vec<CompressorRun>, HistoryError> {
-        self.with(move |ctx, _| ctx.runs(from, to)).await
+    /// The compressor's cycles that started in `from..to`, oldest first
+    pub async fn cycles(&self, from: i64, to: i64) -> Result<Vec<Cycle>, HistoryError> {
+        self.with(move |ctx, _| ctx.cycles(from, to)).await
     }
 
     /// The standby periods in `from..to`, see [`StandbyPeriod`]
@@ -843,25 +888,48 @@ impl Ctx<'_> {
         })
     }
 
-    /// The compressor's runs that started in `from..to` with the end of the
-    /// pump's run-on, and the heats over them: the heat pump's and, if it
-    /// was recorded, the external pair's. The run-on ends by the external
-    /// pair's heat if there is one: the heat pump's own may sit off by an
-    /// offset that ends it at once.
+    /// The compressor's runs of the cycles that started in `from..to`, with
+    /// the end of the pump's run-on, and the heats over them: the heat
+    /// pump's and, if it was recorded, the external pair's. The run-on ends
+    /// by the external pair's heat if there is one: the heat pump's own may
+    /// sit off by an offset that ends it at once.
+    ///
+    /// A stop that belongs to a defrost (see [`defrost_stop`]) doesn't end
+    /// the cycle if the compressor starts again within [`RUN_ON_MAX`]; if
+    /// it doesn't, the run-on lasts that long: the heat is below 0 then.
     fn spans(&self, from: i64, to: i64) -> rusqlite::Result<Spans> {
         let mut spans = Spans::default();
         let Some(id) = self.series_id(COMPRESSOR.0, COMPRESSOR.1)? else {
             return Ok(spans);
         };
         let to_now = to.min(self.now);
+        let gap = RUN_ON_MAX as i64;
         // a run-on may reach past `to`, and the run needs the off before it
-        let timeline =
-            self.timeline(id, from - 3600, (to_now + RUN_ON_MAX as i64).min(self.now))?;
-        let starts: Vec<(i64, Option<i64>)> = compressor_runs(&timeline, RESTART_BRIDGE)
-            .into_iter()
-            .filter(|(start, _)| (from..to_now).contains(start))
+        let timeline = self.timeline(id, from - 3600, (to_now + gap).min(self.now))?;
+        let all = compressor_runs(&timeline, RESTART_BRIDGE);
+        spans.defrosts = self.defrosts(timeline.from, timeline.to)?;
+        let joined: Vec<bool> = (0..all.len())
+            .map(|i| match (all[i].1, all.get(i + 1)) {
+                (Some(stop), Some((next, _))) => {
+                    next - stop <= gap && defrost_stop(&spans.defrosts, stop, Some(*next))
+                }
+                _ => false,
+            })
             .collect();
-        let Some(first) = starts.first().map(|(s, _)| *s) else {
+        // the start of each run's cycle
+        let mut cycle_start = Vec::with_capacity(all.len());
+        for (i, (start, _)) in all.iter().enumerate() {
+            let first = if i > 0 && joined[i - 1] {
+                cycle_start[i - 1]
+            } else {
+                *start
+            };
+            cycle_start.push(first);
+        }
+        let kept: Vec<usize> = (0..all.len())
+            .filter(|i| (from..to_now).contains(&cycle_start[*i]))
+            .collect();
+        let Some(first) = kept.first().map(|i| all[*i].0) else {
             return Ok(spans);
         };
         spans.tier = if first >= self.now.saturating_sub(self.retention[0]) {
@@ -877,32 +945,58 @@ impl Ctx<'_> {
         } else {
             &spans.heat_ext
         };
-        for (i, (start, stop)) in starts.iter().enumerate() {
-            let next = starts.get(i + 1).map(|(s, _)| *s);
+        for i in kept {
+            let (start, stop) = all[i];
+            let next = all.get(i + 1).map(|(s, _)| *s);
             let end = stop.and_then(|stop| {
-                let limit = next.map_or(stop + RUN_ON_MAX as i64, |n| {
-                    n.min(stop + RUN_ON_MAX as i64)
-                });
-                let fallen = ending
-                    .iter()
-                    .find(|(t, kw)| *t >= stop && *kw <= RUN_ON_END_KW)
-                    .map(|(t, _)| *t);
+                if joined[i] {
+                    return next;
+                }
+                let limit = next.map_or(stop + gap, |n| n.min(stop + gap));
+                let fallen = (!defrost_stop(&spans.defrosts, stop, None))
+                    .then(|| {
+                        ending
+                            .iter()
+                            .find(|(t, kw)| *t >= stop && *kw <= RUN_ON_END_KW)
+                            .map(|(t, _)| *t)
+                    })
+                    .flatten();
                 match fallen {
                     Some(t) if t < limit => Some(t),
                     _ if limit <= self.now => Some(limit),
                     _ => None,
                 }
             });
-            spans.runs.push((*start, *stop, end));
+            spans.runs.push(Piece {
+                start,
+                stop,
+                end,
+                joined: joined[i],
+            });
         }
         Ok(spans)
     }
 
+    /// The defrosts in `from..to`: (from, to)
+    fn defrosts(&self, from: i64, to: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
+        let (Some(id), Some(defrost)) = (
+            self.series_id(MODE.0, MODE.1)?,
+            self.enum_value(MODE.1, "Defrost"),
+        ) else {
+            return Ok(Vec::new());
+        };
+        Ok(runs_of(&self.timeline(id, from, to)?)
+            .into_iter()
+            .filter(|(_, _, state, _)| *state == Some(defrost))
+            .map(|(a, b, _, _)| (a, b))
+            .collect())
+    }
+
     /// The share of `t..t + len` the runs (start through run-on) cover
-    fn in_runs(runs: &[(i64, Option<i64>, Option<i64>)], now: i64, t: i64, len: i64) -> f64 {
+    fn in_runs(runs: &[Piece], now: i64, t: i64, len: i64) -> f64 {
         let covered: i64 = runs
             .iter()
-            .map(|(start, _, end)| (t + len).min(end.unwrap_or(now)) - t.max(*start))
+            .map(|r| (t + len).min(r.end.unwrap_or(now)) - t.max(r.start))
             .filter(|overlap| *overlap > 0)
             .sum();
         (covered as f64 / len as f64).min(1.0)
@@ -1040,10 +1134,10 @@ impl Ctx<'_> {
         }))
     }
 
-    /// See [`History::runs`]
-    fn runs(&self, from: i64, to: i64) -> rusqlite::Result<Vec<CompressorRun>> {
+    /// See [`History::cycles`]
+    fn cycles(&self, from: i64, to: i64) -> rusqlite::Result<Vec<Cycle>> {
         let spans = self.spans(from, to)?;
-        let Some(&(first, ..)) = spans.runs.first() else {
+        let Some(first) = spans.runs.first().map(|r| r.start) else {
             return Ok(Vec::new());
         };
         let len = TIERS[spans.tier];
@@ -1074,64 +1168,162 @@ impl Ctx<'_> {
             }
         };
         let defrost = self.enum_value(MODE.1, "Defrost");
-
-        let mut out = Vec::new();
-        for (start, stop, end) in &spans.runs {
-            let until = end.unwrap_or(self.now);
+        // the mode it ran in the longest in start..until, defrosts left out
+        let mode_of = |start: i64, until: i64| {
+            let mut by_mode: BTreeMap<i64, i64> = BTreeMap::new();
+            for (a, b, state, _) in &modes {
+                let overlap = (*b).min(until) - (*a).max(start);
+                if let Some(state) = state
+                    && Some(*state) != defrost
+                    && overlap > 0
+                {
+                    *by_mode.entry(*state).or_default() += overlap;
+                }
+            }
+            by_mode
+                .iter()
+                .max_by_key(|(_, seconds)| **seconds)
+                .and_then(|(value, _)| code_of(*value))
+                .filter(|code| ["Heating", "HotWater", "Cooling"].contains(&code.as_str()))
+        };
+        let run_cop = |heat: Option<f64>, electricity: Option<f64>| match (heat, electricity) {
+            (Some(h), Some(e)) if e > 0.0 => Some((h / e * 100.0).round() / 100.0),
+            _ => None,
+        };
+        // (heat, heat_ext, electricity) in start..until, unrounded
+        let figures = |start: i64, until: i64| {
             let integrate = |samples: &[(i64, f64)]| -> Option<f64> {
                 let (mut sum, mut covered) = (0.0, 0);
                 for (t, value) in samples {
-                    let overlap = (t + len).min(until) - (*t).max(*start);
+                    let overlap = (t + len).min(until) - (*t).max(start);
                     if overlap > 0 {
                         sum += value * overlap as f64;
                         covered += overlap;
                     }
                 }
-                (until > *start && covered as f64 >= RUN_COVERAGE * (until - start) as f64)
+                (until > start && covered as f64 >= RUN_COVERAGE * (until - start) as f64)
                     .then(|| sum / 3600.0)
             };
-            let heat = integrate(&spans.heat);
-            let heat_ext = integrate(&spans.heat_ext);
             let electricity = power
                 .iter()
                 .map(|p| integrate(p).map(|wh| wh / 1000.0))
                 .sum::<Option<f64>>()
                 .filter(|_| !power.is_empty());
-            // the mode it ran in the longest, and the defrosts
-            let mut by_mode: BTreeMap<i64, i64> = BTreeMap::new();
-            let mut defrosts = 0;
-            for (a, b, state, before) in &modes {
-                let overlap = (*b).min(stop.unwrap_or(until)) - (*a).max(*start);
-                let Some(state) = state else { continue };
-                if Some(*state) == defrost {
-                    if *a >= *start && *a < until && *before != Some(*state) {
-                        defrosts += 1;
-                    }
-                } else if overlap > 0 {
-                    *by_mode.entry(*state).or_default() += overlap;
-                }
-            }
-            let mode = by_mode
-                .iter()
-                .max_by_key(|(_, seconds)| **seconds)
-                .and_then(|(value, _)| code_of(*value))
-                .filter(|code| ["Heating", "HotWater", "Cooling"].contains(&code.as_str()));
-            let run_cop = |heat: Option<f64>| match (heat, electricity) {
-                (Some(h), Some(e)) if e > 0.0 => Some((h / e * 100.0).round() / 100.0),
-                _ => None,
-            };
-            out.push(CompressorRun {
-                start: *start,
-                stop: *stop,
-                end: *end,
+            (
+                integrate(&spans.heat),
+                integrate(&spans.heat_ext),
+                electricity,
+            )
+        };
+        let run = |start: i64,
+                   stop: Option<i64>,
+                   end: Option<i64>,
+                   mode: Option<String>,
+                   defrosts: u32,
+                   (heat, heat_ext, electricity): Figures| {
+            Run {
+                start,
+                stop,
+                end,
                 mode,
                 defrosts,
                 heat: heat.map(round3),
                 heat_ext: heat_ext.map(round3),
                 electricity: electricity.map(round3),
-                cop: run_cop(heat),
-                cop_ext: run_cop(heat_ext),
-            });
+                cop: run_cop(heat, electricity),
+                cop_ext: run_cop(heat_ext, electricity),
+            }
+        };
+
+        let defrost_code = defrost.and_then(code_of);
+        let mut out = Vec::new();
+        let mut cycle: Vec<Piece> = Vec::new();
+        for piece in &spans.runs {
+            cycle.push(*piece);
+            if piece.joined {
+                continue;
+            }
+            let (head, last) = (cycle[0], cycle[cycle.len() - 1]);
+            let until = last.end.unwrap_or(self.now);
+            // the stops and starts between its runs
+            let gaps: Vec<(i64, i64)> = cycle
+                .windows(2)
+                .filter_map(|w| Some((w[0].stop?, w[1].start)))
+                .collect();
+            // each defrost: from its start (or the stop just before it)
+            // until the compressor heats again – after the pause it may end
+            // with, or at the cycle's end
+            let mut parts: Vec<(i64, i64)> = Vec::new();
+            for (a, b) in &spans.defrosts {
+                if *b <= head.start || *a >= until {
+                    continue;
+                }
+                let mine: Vec<&(i64, i64)> = gaps
+                    .iter()
+                    .filter(|(stop, next)| defrost_stop(&[(*a, *b)], *stop, Some(*next)))
+                    .collect();
+                let from = mine.first().map_or(*a, |(stop, _)| (*stop).min(*a));
+                let ends_cycle = last
+                    .stop
+                    .is_some_and(|stop| defrost_stop(&[(*a, *b)], stop, None));
+                let to = if ends_cycle {
+                    until
+                } else {
+                    mine.last().map_or(*b, |(_, next)| *next).max(*b)
+                };
+                let (from, to) = (from.max(head.start), to.min(until));
+                match parts.last_mut() {
+                    Some(part) if from <= part.1 => part.1 = part.1.max(to),
+                    _ => parts.push((from, to)),
+                }
+            }
+            // the runs between the defrosts
+            let mut runs = Vec::new();
+            let mut at = head.start;
+            let last_stop = last.stop.unwrap_or(until);
+            for (from, to) in parts.iter().copied().chain([(until, until)]) {
+                if from > at {
+                    let (stop, end) = if from == until {
+                        (last.stop, last.end)
+                    } else {
+                        (Some(from), Some(from))
+                    };
+                    runs.push(run(
+                        at,
+                        stop,
+                        end,
+                        mode_of(at, stop.unwrap_or(until)),
+                        0,
+                        figures(at, from),
+                    ));
+                }
+                if to > from {
+                    let (stop, end) = if to == until {
+                        (Some(to.min(last_stop)), last.end)
+                    } else {
+                        (Some(to), Some(to))
+                    };
+                    runs.push(run(
+                        from,
+                        stop,
+                        end,
+                        defrost_code.clone(),
+                        1,
+                        figures(from, to),
+                    ));
+                }
+                at = to;
+            }
+            let total = run(
+                head.start,
+                last.stop,
+                last.end,
+                mode_of(head.start, last.stop.unwrap_or(until)),
+                runs.iter().map(|r| r.defrosts).sum(),
+                figures(head.start, until),
+            );
+            out.push(Cycle { total, runs });
+            cycle.clear();
         }
         Ok(out)
     }
@@ -1626,11 +1818,33 @@ mod tests {
             meters: &meters,
             now: T0 + 3700,
         };
-        let runs = ctx.runs(T0 - 3600, T0 + 3700).unwrap();
-        assert_eq!(runs.len(), 2);
+        let cycles = ctx.cycles(T0 - 3600, T0 + 3700).unwrap();
+        assert_eq!(cycles.len(), 2);
+        // a defrost without a stop: a part of its own all the same
+        let shape: Vec<_> = cycles[0]
+            .runs
+            .iter()
+            .map(|r| {
+                (
+                    r.start - T0,
+                    r.stop.map(|t| t - T0),
+                    r.end.map(|t| t - T0),
+                    r.mode.as_deref(),
+                    r.defrosts,
+                )
+            })
+            .collect();
         assert_eq!(
-            runs[0],
-            CompressorRun {
+            shape,
+            [
+                (0, Some(300), Some(300), Some("Heating"), 0),
+                (300, Some(360), Some(360), Some("Defrost"), 1),
+                (360, Some(600), Some(720), Some("Heating"), 0),
+            ]
+        );
+        assert_eq!(
+            cycles[0].total,
+            Run {
                 start: T0,
                 stop: Some(T0 + 600),
                 // the heat fell to 0
@@ -1644,8 +1858,128 @@ mod tests {
                 cop_ext: Some(4.17),
             }
         );
-        assert_eq!(runs[1].start, T0 + 3600);
-        assert_eq!((runs[1].stop, runs[1].end, runs[1].cop), (None, None, None));
+        let running = &cycles[1].total;
+        assert_eq!(running.start, T0 + 3600);
+        assert_eq!((running.stop, running.end, running.cop), (None, None, None));
+    }
+
+    #[test]
+    fn cycles_through_defrost_stops() {
+        let mut db = Db::open_in_memory().unwrap();
+        let catalog = Catalog::load().unwrap();
+        let compressor = db.series_id("outdoor", "status_compressor").unwrap();
+        let mode = db.series_id("hg1", "mode").unwrap();
+        let heat = db.series_id(derived::DEVICE, "heat_power_phx").unwrap();
+        let power = db.series_id("meter_outdoor", "power").unwrap();
+        let (heating, defrost) = (Some(1), Some(3));
+        let factor = 10f64.powi(derived::by_name("heat_power_phx").unwrap().scale as i32);
+        let minute = |series, t: i64, value: f64| Bucket {
+            t,
+            series,
+            acc: Acc::new(value.round() as i64),
+        };
+        let mut samples = Vec::new();
+        for m in 0..45 {
+            let t = T0 + m * 60;
+            // heating, the defrost, the pause after it, heating again, done
+            let kw = match m {
+                0..10 => 3.0,
+                10..15 => -6.0,
+                15..20 => -1.0,
+                20..30 => 2.0,
+                _ => 0.0,
+            };
+            samples.push(minute(heat, t, kw * factor));
+            samples.push(minute(
+                power,
+                t,
+                if (15..20).contains(&m) { 30.0 } else { 1000.0 },
+            ));
+        }
+        let pending = Pending {
+            states: vec![
+                (T0 - 60, compressor, Some(0)),
+                (T0 - 60, mode, heating),
+                (T0, compressor, Some(1)),
+                // it stops, then defrosts
+                (T0 + 600, compressor, Some(0)),
+                (T0 + 605, mode, defrost),
+                (T0 + 610, compressor, Some(1)),
+                // stops at the end of the defrost, pauses
+                (T0 + 850, compressor, Some(0)),
+                (T0 + 855, mode, heating),
+                (T0 + 1200, compressor, Some(1)),
+                (T0 + 1800, compressor, Some(0)),
+                // soon again, without a defrost: a cycle of its own
+                (T0 + 2000, compressor, Some(1)),
+                (T0 + 2300, compressor, Some(0)),
+            ],
+            samples: [samples, vec![], vec![]],
+            ..Default::default()
+        };
+        db.flush(&pending, T0).unwrap();
+        let buffer = Buffer::default();
+        let meters = [toml::from_str(
+            r#"
+            id = "outdoor"
+            measures = ["outdoor_unit"]
+            power = { topic = "meter/power", unit = "W" }
+            "#,
+        )
+        .unwrap()];
+        let ctx = Ctx {
+            conn: db.conn(),
+            buffer: &buffer,
+            catalog: &catalog,
+            retention: [14 * 86400, 365 * 86400, i64::MAX],
+            meters: &meters,
+            now: T0 + 3600,
+        };
+        let cycles = ctx.cycles(T0 - 3600, T0 + 3600).unwrap();
+        assert_eq!(cycles.len(), 2);
+        let runs = &cycles[0].runs;
+        let shape: Vec<_> = runs
+            .iter()
+            .map(|r| {
+                (
+                    r.start - T0,
+                    r.stop.map(|t| t - T0),
+                    r.end.map(|t| t - T0),
+                    r.mode.as_deref(),
+                    r.defrosts,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                // the defrost from the stop before it through the pause
+                (0, Some(600), Some(600), Some("Heating"), 0),
+                (600, Some(1200), Some(1200), Some("Defrost"), 1),
+                // the heat fell to 0
+                (1200, Some(1800), Some(1800), Some("Heating"), 0),
+            ]
+        );
+        let total = &cycles[0].total;
+        assert_eq!(
+            (
+                total.start - T0,
+                total.stop.map(|t| t - T0),
+                total.end.map(|t| t - T0)
+            ),
+            (0, Some(1800), Some(1800))
+        );
+        assert_eq!(
+            (total.mode.as_deref(), total.defrosts),
+            (Some("Heating"), 1)
+        );
+        // the defrost's heat counts against the cycle
+        let parts: f64 = runs.iter().map(|r| r.heat.unwrap()).sum();
+        assert!((total.heat.unwrap() - parts).abs() < 0.002, "{total:?}");
+        assert!(runs[1].heat.unwrap() < 0.0);
+        assert!(total.cop.unwrap() < runs[0].cop.unwrap());
+        assert_eq!(cycles[1].runs.len(), 1);
+        assert_eq!(cycles[1].total.start, T0 + 2000);
     }
 
     #[test]

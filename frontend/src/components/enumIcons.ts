@@ -1,15 +1,4 @@
-import {
-  CalendarClock,
-  Flame,
-  Hand,
-  type IconNode,
-  Moon,
-  PartyPopper,
-  Plane,
-  Power,
-  Snowflake,
-  Sun,
-} from "lucide";
+import { CalendarClock, CirclePause, Droplet, Flame, Hand, type IconNode, Moon, PartyPopper, Plane, Power, Snowflake, Sun, ThermometerSnowflake } from "lucide";
 
 /**
  * The icons data/enums.csv names, by their lucide name – only these are in
@@ -17,6 +6,8 @@ import {
  */
 export const ENUM_ICONS: Record<string, IconNode> = {
   "calendar-clock": CalendarClock,
+  "circle-pause": CirclePause,
+  droplet: Droplet,
   flame: Flame,
   hand: Hand,
   moon: Moon,
@@ -25,4 +16,5 @@ export const ENUM_ICONS: Record<string, IconNode> = {
   power: Power,
   snowflake: Snowflake,
   sun: Sun,
+  "thermometer-snowflake": ThermometerSnowflake,
 };

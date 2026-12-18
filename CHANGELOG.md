@@ -74,7 +74,8 @@ history: see "Upgrading from thermagate 0.2" in the README.
   heat output now over the metered power now, while the compressor runs and
   doesn't defrost; `cop_run`, the heat over the electricity of the
   compressor's run so far – from its start through the pump's run-on,
-  defrosts included – and after the run the last run's.
+  defrosts and the stops around them included – and after the run the last
+  run's.
 - Dashboard with a meter: the power draw and what is metered, the COP now
   while the compressor runs, the meter's COP for 24 h and 7 days, and
   today's electricity to 0.1 kWh. Today and the last 7 days show it by mode
@@ -87,8 +88,8 @@ history: see "Upgrading from thermagate 0.2" in the README.
 - A heat meter from an external feed/return pair (`[[heat_meter]]`):
   `delta_t_ext` and `heat_power_ext`, next to the heat pump's own. With a
   meter its own COPs: `cop_ext`, `cop_run_ext`, `ext` in the summaries'
-  `electricity`, `heatExt`/`copExt` per run.
-- Heat outside the compressor's runs counts 0 in the summaries and runs,
+  `electricity`, `heatExt`/`copExt` per cycle.
+- Heat outside the compressor's runs counts 0 in the summaries and cycles,
   unless the backup heater heats.
 - A standby check (`/api/v1/history/standby`): with the pump running and
   nothing heating, the mean delta T of the heat pump's sensors and of the
@@ -101,10 +102,14 @@ history: see "Upgrading from thermagate 0.2" in the README.
   sensors on the same pipe with the offset to set, and the standby check.
   With a heat meter the dashboard shows the pair's heat and COPs, the heat
   pump's beside them.
-- The compressor's runs (`/api/v1/history/runs`, and a card on the
+- The compressor's cycles (`/api/v1/history/cycles`, and a card on the
   dashboard): each from its start through the pump's run-on, with mode,
-  defrosts, heat and, with a meter, electricity and COP. A gateway restart
-  of up to 2 minutes doesn't split a run.
+  defrosts, heat and, with a meter, electricity and COP. The stops around a
+  defrost – a moment before it, a pause of a few minutes after it – and a
+  gateway restart of up to 2 minutes don't split a cycle. Each cycle lists
+  its parts too: every defrost, from its start until the compressor heats
+  again, and the runs between them; the card shows them with "Defrosts
+  separately".
 - The heat output of the heat pump alone (`heat_power_phx`), measured after
   the plate heat exchanger, before the backup heater.
 - Jump to a page or a parameter from the search in the top bar (Ctrl+K / ⌘K):

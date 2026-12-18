@@ -383,6 +383,14 @@ pub const RUN_ON_END_KW: f64 = 0.05;
 /// … or at the latest after this many seconds
 pub const RUN_ON_MAX: f64 = 900.0;
 
+/// The heat ends the run-on from this many seconds after the stop: the
+/// mode may come a moment after the stop that begins a defrost
+const RUN_ON_MIN: f64 = 30.0;
+
+/// A stop up to this many seconds after a defrost ended is the defrost's:
+/// the compressor pauses for a few minutes after it
+const DEFROST_STOP: f64 = 120.0;
+
 /// The live COPs, at a heat value
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Cops {
@@ -397,11 +405,16 @@ pub struct Cops {
     pub running: bool,
 }
 
-/// A run of the compressor with its run-on: the heat and electricity so far
+/// A cycle of the compressor with its run-on: the heat and electricity so
+/// far. The compressor stops around a defrost – before it, and for a few
+/// minutes after it – and starts again: that is the same cycle.
 #[derive(Debug)]
 struct Run {
     started: f64,
     stopped: Option<f64>,
+    /// It stopped around a defrost: the run-on lasts until it starts again,
+    /// at the latest [`RUN_ON_MAX`] after the stop
+    defrost_stop: bool,
     /// kW·s
     heat: f64,
     /// W·s
@@ -422,6 +435,8 @@ pub struct LiveCop {
     /// The compressor's last state; `None` until it came
     compressor: Option<bool>,
     defrost: bool,
+    /// When the last defrost ended
+    defrost_ended: Option<f64>,
     /// The meters' power and since when
     power: Option<(f64, f64)>,
     /// The last heat value and since when
@@ -433,9 +448,21 @@ pub struct LiveCop {
 
 impl LiveCop {
     /// The compressor's state came: a start begins a run (unless the start
-    /// wasn't seen), ending the one before
+    /// wasn't seen), ending the one before – unless it stopped around a
+    /// defrost: then the run goes on
     pub fn compressor(&mut self, on: bool, t: f64) {
         match (self.compressor, on) {
+            (Some(false), true)
+                if self
+                    .run
+                    .as_ref()
+                    .is_some_and(|r| r.stopped.is_some() && r.defrost_stop) =>
+            {
+                if let Some(run) = &mut self.run {
+                    run.stopped = None;
+                    run.defrost_stop = false;
+                }
+            }
             (Some(false), true) => {
                 // the electricity of the run before, up to now
                 self.power(self.power.map(|(_, w)| w), t);
@@ -443,6 +470,7 @@ impl LiveCop {
                 self.run = Some(Run {
                     started: t,
                     stopped: None,
+                    defrost_stop: false,
                     heat: 0.0,
                     electricity: 0.0,
                     complete: self.power.is_some(),
@@ -451,6 +479,8 @@ impl LiveCop {
             (Some(true), false) => {
                 if let Some(run) = &mut self.run {
                     run.stopped = Some(t);
+                    run.defrost_stop =
+                        self.defrost || self.defrost_ended.is_some_and(|e| t - e <= DEFROST_STOP);
                 }
             }
             _ => {}
@@ -458,8 +488,18 @@ impl LiveCop {
         self.compressor = Some(on);
     }
 
-    /// The heat pump's mode came: whether it defrosts
-    pub fn mode(&mut self, defrost: bool, _t: f64) {
+    /// The heat pump's mode came: whether it defrosts. A defrost that
+    /// begins while the compressor stands still is what it stopped for.
+    pub fn mode(&mut self, defrost: bool, t: f64) {
+        if self.defrost && !defrost {
+            self.defrost_ended = Some(t);
+        }
+        if defrost
+            && let Some(run) = &mut self.run
+            && run.stopped.is_some()
+        {
+            run.defrost_stop = true;
+        }
         self.defrost = defrost;
     }
 
@@ -482,13 +522,14 @@ impl LiveCop {
             run.heat += last * (t - since.max(run.started)).max(0.0);
         }
         self.heat = Some((t, kw));
-        // the run-on ends
-        if self
-            .run
-            .as_ref()
-            .and_then(|r| r.stopped)
-            .is_some_and(|stopped| kw <= RUN_ON_END_KW || t - stopped >= RUN_ON_MAX)
-        {
+        // the run-on ends: by the heat, unless it stopped around a defrost,
+        // or by the time
+        if self.run.as_ref().is_some_and(|r| {
+            r.stopped.is_some_and(|stopped| {
+                t - stopped >= RUN_ON_MAX
+                    || (!r.defrost_stop && t - stopped >= RUN_ON_MIN && kw <= RUN_ON_END_KW)
+            })
+        }) {
             self.power(self.power.map(|(_, w)| w), t);
             self.finish();
         }
@@ -840,12 +881,12 @@ mod tests {
         let after = cop.heat(4.0, 760.0).run.unwrap();
         assert!(after < defrost.run.unwrap(), "{after}");
         // stopped: the run-on adds heat with little electricity
-        cop.compressor(false, 800.0);
-        cop.power(Some(30.0), 800.0);
-        let stopped = cop.heat(2.0, 830.0);
+        cop.compressor(false, 1000.0);
+        cop.power(Some(30.0), 1000.0);
+        let stopped = cop.heat(2.0, 1030.0);
         assert_eq!(stopped.now, None);
-        let run_on = cop.heat(1.0, 900.0).run.unwrap();
-        let done = cop.heat(0.0, 960.0).run.unwrap();
+        let run_on = cop.heat(1.0, 1100.0).run.unwrap();
+        let done = cop.heat(0.0, 1160.0).run.unwrap();
         assert!(done > run_on, "{done} {run_on}");
         // the last run's stays
         assert_eq!(cop.heat(0.0, 2000.0).run, Some(done));
@@ -854,5 +895,56 @@ mod tests {
         cop.power(None, 3100.0);
         cop.power(Some(1000.0), 3200.0);
         assert_eq!(cop.heat(4.0, 3300.0).run, None);
+    }
+
+    #[test]
+    fn live_cop_through_a_defrost() {
+        let mut cop = LiveCop::default();
+        cop.compressor(false, 0.0);
+        cop.power(Some(1000.0), 0.0);
+        cop.compressor(true, 100.0);
+        for t in (130..=700).step_by(30) {
+            cop.heat(3.0, t as f64);
+        }
+        // it stops, the defrost comes a moment later; the heat falls at once
+        cop.compressor(false, 700.0);
+        assert!(cop.heat(-1.0, 705.0).running);
+        cop.mode(true, 702.0);
+        cop.compressor(true, 710.0);
+        cop.heat(-6.0, 730.0);
+        // it stops at the end of the defrost and pauses for minutes
+        cop.compressor(false, 900.0);
+        cop.mode(false, 902.0);
+        for t in (930..=1200).step_by(30) {
+            assert!(cop.heat(-1.0, t as f64).running, "{t}");
+        }
+        // the same cycle goes on
+        cop.compressor(true, 1230.0);
+        let going = cop.heat(2.0, 1260.0);
+        assert!(going.running);
+        assert!(going.run.unwrap() < 3.0);
+        // a stop with no defrost: the run-on ends by the heat
+        cop.compressor(false, 2000.0);
+        cop.heat(0.0, 2040.0);
+        assert!(!cop.heat(0.0, 2070.0).running);
+
+        // a defrost while it runs, the stop a little later: the same cycle
+        cop.compressor(true, 2500.0);
+        cop.mode(true, 2600.0);
+        cop.mode(false, 2800.0);
+        cop.compressor(false, 2850.0);
+        assert!(cop.heat(-1.0, 2900.0).running);
+        cop.compressor(true, 2950.0);
+        cop.compressor(false, 2990.0);
+        cop.heat(0.0, 2995.0);
+        assert!(!cop.heat(0.0, 3025.0).running);
+
+        // a defrost that isn't followed by a start ends RUN_ON_MAX after the stop
+        cop.compressor(true, 3000.0);
+        cop.mode(true, 3600.0);
+        cop.compressor(false, 3800.0);
+        cop.mode(false, 3802.0);
+        assert!(cop.heat(-1.0, 3800.0 + RUN_ON_MAX - 1.0).running);
+        assert!(!cop.heat(-1.0, 3800.0 + RUN_ON_MAX).running);
     }
 }
