@@ -44,8 +44,9 @@ export function CyclesCard(props: { metered: boolean }): JSX.Element {
     );
   };
   const kwh = (value: number | null) => (value == null ? "–" : locale.number(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-  const start = (run: Run) => {
-    const d = new Date(run.start * 1000);
+  /** A moment of a cycle: the time, over 7 days with the weekday */
+  const moment = (seconds: number) => {
+    const d = new Date(seconds * 1000);
     const hm = locale.time(d.getHours() * 60 + d.getMinutes());
     if (range() === "day") return hm;
     return `${new Intl.DateTimeFormat(locale.tag(), { weekday: "short" }).format(d)} ${hm}`;
@@ -54,7 +55,9 @@ export function CyclesCard(props: { metered: boolean }): JSX.Element {
   const copText = (r: Run, value: number | null) =>
     value == null || isDefrost(r) ? "–" : locale.number(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const columns = (): Column<Run>[] => [
-    { key: "start", header: t("dashboard.cycles.start"), cell: (r) => <Text mono>{start(r)}</Text>, nowrap: true },
+    { key: "start", header: t("dashboard.cycles.start"), cell: (r) => <Text mono>{moment(r.start)}</Text>, nowrap: true },
+    // when the compressor stopped: the duration's end, the run-on not counted
+    { key: "end", header: t("dashboard.cycles.end"), cell: (r) => (r.stop == null ? "–" : <Text mono>{moment(r.stop)}</Text>), nowrap: true },
     {
       key: "duration",
       header: t("dashboard.cycles.duration"),

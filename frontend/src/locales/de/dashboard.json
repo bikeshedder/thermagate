@@ -89,6 +89,7 @@
   "cop.liveEmpty": "Kein COP in den letzten 24 Stunden: Er erscheint, während der Verdichter läuft.",
   "cop.dailyEmpty": "Noch kein Tag mit genug gemessenem Strom.",
   "cycles.start": "Start",
+  "cycles.end": "Ende",
   "cycles.duration": "Dauer",
   "cycles.running": "Läuft",
   "cycles.mode": "Betriebsart",

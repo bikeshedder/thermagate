@@ -89,6 +89,7 @@
   "cop.liveEmpty": "No COP in the last 24 hours: it shows while the compressor runs.",
   "cop.dailyEmpty": "No day with enough metered electricity yet.",
   "cycles.start": "Start",
+  "cycles.end": "End",
   "cycles.duration": "Duration",
   "cycles.running": "Running",
   "cycles.mode": "Mode",
