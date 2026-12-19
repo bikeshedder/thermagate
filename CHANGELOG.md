@@ -106,7 +106,10 @@ history: see "Upgrading from thermagate 0.2" in the README.
   dashboard): each from its start through the pump's run-on, with mode,
   defrosts, heat and, with a meter, electricity and COP. The stops around a
   defrost – a moment before it, a pause of a few minutes after it – and a
-  gateway restart of up to 2 minutes don't split a cycle. Each cycle lists
+  gateway restart of up to 2 minutes don't split a cycle. Nor does a blip of
+  the compressor with no request, within a minute after a stop and up to a
+  minute long: it is no start, in the summary and the live COP neither. Each
+  cycle lists
   its parts too: every defrost, from its start until the compressor heats
   again, and the runs between them; the card shows them with "Defrosts
   separately".

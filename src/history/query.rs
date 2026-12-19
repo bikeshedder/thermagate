@@ -18,8 +18,8 @@ use super::{
     db::{SAMPLE_TABLES, configure},
     derived, scale,
     stats::{
-        MinAvgMax, Timeline, compressor_runs, counter_delta, energy, meter_steps, min_avg_max,
-        runs as runs_of, spread,
+        MinAvgMax, Timeline, compressor_runs, counter_delta, drop_blips, energy, meter_steps,
+        min_avg_max, runs as runs_of, spread,
     },
     unix_now, value_of,
 };
@@ -28,7 +28,7 @@ use crate::{
         Catalog,
         param::{Param, ParamType},
     },
-    meter::{self, MeterConfig, Part, RUN_ON_END_KW, RUN_ON_MAX},
+    meter::{self, BLIP_GAP, BLIP_LEN, MeterConfig, Part, RUN_ON_END_KW, RUN_ON_MAX},
     model::{unit::Unit, value::Value},
     sensor,
 };
@@ -776,6 +776,26 @@ impl Ctx<'_> {
         Ok(buckets)
     }
 
+    /// The compressor's states in `from..=to`, its blips (see
+    /// [`BLIP_GAP`]) dropped
+    fn compressor_timeline(&self, id: i64, from: i64, to: i64) -> rusqlite::Result<Timeline> {
+        let timeline = self.timeline(id, from, to)?;
+        let (Some(mode), Some(idle)) = (
+            self.series_id(MODE.0, MODE.1)?,
+            self.enum_value(MODE.1, "NoRequest"),
+        ) else {
+            return Ok(timeline);
+        };
+        let mode = self.timeline(mode, from, to)?;
+        Ok(drop_blips(
+            &timeline,
+            &mode,
+            idle,
+            BLIP_GAP as i64,
+            BLIP_LEN as i64,
+        ))
+    }
+
     /// The states of a series in `from..=to`, from the database and RAM
     fn timeline(&self, series: i64, from: i64, to: i64) -> rusqlite::Result<Timeline> {
         let initial = self
@@ -905,7 +925,7 @@ impl Ctx<'_> {
         let to_now = to.min(self.now);
         let gap = RUN_ON_MAX as i64;
         // a run-on may reach past `to`, and the run needs the off before it
-        let timeline = self.timeline(id, from - 3600, (to_now + gap).min(self.now))?;
+        let timeline = self.compressor_timeline(id, from - 3600, (to_now + gap).min(self.now))?;
         let all = compressor_runs(&timeline, RESTART_BRIDGE);
         spans.defrosts = self.defrosts(timeline.from, timeline.to)?;
         let joined: Vec<bool> = (0..all.len())
@@ -1336,7 +1356,7 @@ impl Ctx<'_> {
         let to_now = to.min(self.now);
         // off, the run-on over: after a stop, or a start of thermagate
         // (when it stopped isn't known), RUN_ON_MAX later
-        let off: Vec<(i64, i64)> = runs_of(&self.timeline(id, from - 3600, to_now)?)
+        let off: Vec<(i64, i64)> = runs_of(&self.compressor_timeline(id, from - 3600, to_now)?)
             .into_iter()
             .filter(|(_, _, state, _)| *state == Some(0))
             .map(|(a, b, _, _)| ((a + RUN_ON_MAX as i64).max(from), b.min(to_now)))
@@ -1452,7 +1472,7 @@ impl Ctx<'_> {
         let compressor = match self.series_id(COMPRESSOR.0, COMPRESSOR.1)? {
             Some(id) => {
                 // from further back, for a run that began before `from`
-                let extended = self.timeline(id, from - LOOKBACK, to)?;
+                let extended = self.compressor_timeline(id, from - LOOKBACK, to)?;
                 let since = extended.on(|v| v != 0).since;
                 let run = clip(&extended, from).on(|v| v != 0);
                 Some(Compressor {

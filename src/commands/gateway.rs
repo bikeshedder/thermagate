@@ -869,9 +869,7 @@ impl Params {
         };
         let state = match (device, param.name.as_str(), value) {
             (Device::Outdoor, "status_compressor", Some(Value::Bool(on))) => Ok(*on),
-            (Device::HG1, "mode", Some(Value::Enum16(_, code))) => {
-                Err(code.is_some_and(|c| c.as_str() == "Defrost"))
-            }
+            (Device::HG1, "mode", Some(Value::Enum16(_, code))) => Err(*code),
             _ => return,
         };
         let mut meters = meters.lock().await;
@@ -881,9 +879,10 @@ impl Params {
                 meters.cop.compressor(on, now);
                 meters.cop_ext.compressor(on, now);
             }
-            Err(defrost) => {
-                meters.cop.mode(defrost, now);
-                meters.cop_ext.mode(defrost, now);
+            Err(code) => {
+                let code = code.as_ref().map(|c| c.as_str());
+                meters.cop.mode(code, now);
+                meters.cop_ext.mode(code, now);
             }
         }
     }

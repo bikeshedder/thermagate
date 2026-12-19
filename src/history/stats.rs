@@ -90,6 +90,55 @@ pub fn meter_steps(values: &[(i64, i64)]) -> Vec<(i64, i64, i64)> {
         .collect()
 }
 
+/// The compressor's timeline without its blips: an "on" of at most `len`
+/// seconds that comes at most `gap` seconds after a stop, while `mode` is
+/// `idle` all through it, is part of the outdoor unit's stop, not a start
+pub fn drop_blips(
+    compressor: &Timeline,
+    mode: &Timeline,
+    idle: i64,
+    gap: i64,
+    len: i64,
+) -> Timeline {
+    let mode_at = |t: i64| {
+        mode.changes
+            .iter()
+            .take_while(|(c, _)| *c <= t)
+            .last()
+            .map_or(mode.initial, |(_, s)| *s)
+    };
+    let idle_over = |a: i64, b: i64| {
+        mode_at(a) == Some(idle)
+            && mode
+                .changes
+                .iter()
+                .all(|(t, s)| *t <= a || *t > b || *s == Some(idle))
+    };
+    let c = &compressor.changes;
+    let mut changes = Vec::with_capacity(c.len());
+    let mut i = 0;
+    while i < c.len() {
+        if i >= 1
+            && i + 1 < c.len()
+            && c[i - 1].1 == Some(0)
+            && c[i].1.is_some_and(|v| v != 0)
+            && c[i + 1].1 == Some(0)
+            && c[i].0 - c[i - 1].0 <= gap
+            && c[i + 1].0 - c[i].0 <= len
+            && idle_over(c[i].0, c[i + 1].0)
+        {
+            i += 2;
+            continue;
+        }
+        changes.push(c[i]);
+        i += 1;
+    }
+    Timeline {
+        changes,
+        ..compressor.clone()
+    }
+}
+
 /// The runs of a timeline: (from, to, state, the state before)
 pub fn runs(timeline: &Timeline) -> Vec<(i64, i64, State, State)> {
     let mut runs = Vec::new();
@@ -355,6 +404,57 @@ mod tests {
         assert_eq!(
             compressor_runs(&timeline, 120),
             vec![(1000, Some(2000)), (9000, None)]
+        );
+    }
+
+    #[test]
+    fn blips_dropped() {
+        let compressor = Timeline {
+            from: 0,
+            to: 10_000,
+            initial: Some(0),
+            changes: vec![
+                (100, Some(1)),
+                // stopped, a blip 6 s later: the stop's
+                (1000, Some(0)),
+                (1006, Some(1)),
+                (1016, Some(0)),
+                (2000, Some(1)),
+                // a short run with a request: a start
+                (3000, Some(0)),
+                (3010, Some(1)),
+                (3020, Some(0)),
+                // a blip too late after the stop
+                (4000, Some(1)),
+                (5000, Some(0)),
+                (5100, Some(1)),
+                (5110, Some(0)),
+                // too long
+                (6000, Some(1)),
+                (7000, Some(0)),
+                (7010, Some(1)),
+                (7100, Some(0)),
+            ],
+        };
+        // no request (0) except 2900–3100
+        let mode = Timeline {
+            from: 0,
+            to: 10_000,
+            initial: Some(0),
+            changes: vec![(2900, Some(1)), (3100, Some(0))],
+        };
+        let runs = compressor_runs(&drop_blips(&compressor, &mode, 0, 60, 60), 120);
+        assert_eq!(
+            runs,
+            vec![
+                (100, Some(1000)),
+                (2000, Some(3000)),
+                (3010, Some(3020)),
+                (4000, Some(5000)),
+                (5100, Some(5110)),
+                (6000, Some(7000)),
+                (7010, Some(7100)),
+            ]
         );
     }
 }
