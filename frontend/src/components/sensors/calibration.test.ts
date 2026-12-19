@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { calibrate, suggestedOffset } from "./calibration";
+import { calibrate, closestToMean, suggestedOffset } from "./calibration";
 
 const series = (param: string, values: [number, number][]) => ({
   device: "sensor",
@@ -26,4 +26,25 @@ test("calibrates on the minutes both have", () => {
   // b reads 0.2 K low: with -0.05 already set, it needs 0.15
   expect(suggestedOffset(c, -0.05)).toBe(0.15);
   expect(calibrate(a, series("x", []))).toBeNull();
+});
+
+test("picks the sensor closest to the mean of all", () => {
+  // the water cools: only the minutes all three have count
+  const a = series("a", [
+    [0, 20.0],
+    [60, 19.9],
+    [120, 30.0],
+  ]);
+  const b = series("b", [
+    [0, 20.4],
+    [60, 20.3],
+  ]);
+  const c = series("c", [
+    [0, 20.1],
+    [60, 20.0],
+  ]);
+  // means 19.95, 20.35, 20.05 – all 20.117
+  expect(closestToMean([a, b, c])).toBe("c");
+  expect(closestToMean([series("x", []), b])).toBe("b");
+  expect(closestToMean([])).toBeUndefined();
 });

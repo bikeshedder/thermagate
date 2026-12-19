@@ -149,7 +149,7 @@ topic = "nrg/ds18b20/00000ff854d3"   # °C
 
 Their live values show under the device `sensor` (`sensor/<id>`, the offset applied), and the history keeps them. A retained value shows, but isn't recorded: it may be old.
 
-**Calibrating:** clip two sensors onto the same pipe for a while; the difference they show is their offset. Put it as `offset` on one of them. The Sensors page (under Tools) computes it from the last 10, 30 or 60 minutes and shows the line to put into the config.
+**Calibrating:** put all sensors in the same water bath, or clip them onto the same pipe, for a while; the difference each shows to a reference is its offset. The Sensors page (under Tools) computes them from the last 10, 30 or 60 minutes against the reference you choose ("Pick automatically" takes the sensor closest to the mean of all) and shows the lines to put into the config.
 
 **A heat meter:** a feed/return pair of them, named in a `[[heat_meter]]`, gives `derived/delta_t_ext` and `derived/heat_power_ext` (the RoCon's volume flow × their difference), recorded and in Home Assistant, next to the heat pump's own `heat_power_phx`. Comparing the two shows a sensor that is off. With a meter, the pair gets its own COPs too: `derived/cop_ext` and `derived/cop_run_ext` live, `ext` in the summaries' `electricity`, and `heatExt`/`copExt` for each cycle. The pair's heat also ends a run's run-on.
 

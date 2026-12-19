@@ -24,5 +24,25 @@ export function calibrate(a: Series, b: Series): Calibration | null {
 }
 
 /** The offset that makes `b` read like `a`: its current offset plus what is left between them */
-export const suggestedOffset = (calibration: Calibration, currentOffset: number) =>
-  Math.round((currentOffset + calibration.mean) * 1000) / 1000;
+export const suggestedOffset = (calibration: Calibration, currentOffset: number) => Math.round((currentOffset + calibration.mean) * 1000) / 1000;
+
+/**
+ * The sensor that reads closest to the mean of all of them: a reference
+ * that splits the differences. Compared on the minutes they all have a
+ * value (the water may warm or cool meanwhile), else each on its own.
+ */
+export function closestToMean(series: Series[]): string | undefined {
+  const withValues = series.filter((s) => s.points.length > 0);
+  if (!withValues.length) return undefined;
+  const shared = withValues.map((s) => new Set(s.points.map((p) => p[0]))).reduce((all, times) => new Set([...all].filter((t) => times.has(t))));
+  const means = withValues.map((s) => {
+    const points = shared.size ? s.points.filter((p) => shared.has(p[0])) : s.points;
+    return points.reduce((sum, p) => sum + p[1], 0) / points.length;
+  });
+  const mean = means.reduce((sum, m) => sum + m, 0) / means.length;
+  let best = 0;
+  means.forEach((m, i) => {
+    if (Math.abs(m - mean) < Math.abs(means[best] - mean)) best = i;
+  });
+  return withValues[best].param;
+}

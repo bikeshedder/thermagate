@@ -1,9 +1,11 @@
 import {
+  Button,
   Callout,
   Card,
+  Cluster,
   CodeBlock,
-  type Column,
   DescriptionList,
+  type Column,
   Grid,
   ObjectHeader,
   PageContent,
@@ -19,11 +21,11 @@ import {
   useLocale,
 } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
-import { Crosshair as CrosshairIcon, ChartLine as ChartLineIcon, Moon as MoonIcon, Thermometer as ThermometerIcon } from "lucide";
+import { Crosshair as CrosshairIcon, WandSparkles as WandIcon, ChartLine as ChartLineIcon, Moon as MoonIcon, Thermometer as ThermometerIcon } from "lucide";
 import { Loading, Show, createMemo, createSignal } from "solid-js";
 import { useLive, useNow } from "../components/dashboard/live";
 import { DAY, type StandbyPeriod, align, fetchSeries, fetchStandby, fetchSummary, lowest } from "../components/dashboard/stats";
-import { calibrate, suggestedOffset } from "../components/sensors/calibration";
+import { type Calibration, calibrate, closestToMean, suggestedOffset } from "../components/sensors/calibration";
 import { type SensorInfo, useCatalog } from "../contexts/catalog";
 import { t } from "../i18n";
 
@@ -59,7 +61,8 @@ function LiveCard(): JSX.Element {
   const { catalog } = useCatalog();
   const live = useLive();
   const locale = useLocale();
-  const kelvin = (v: number) => t("units.kelvin", { value: locale.number(v, { minimumFractionDigits: 2, maximumFractionDigits: 3, signDisplay: "exceptZero" }) });
+  const kelvin = (v: number) =>
+    t("units.kelvin", { value: locale.number(v, { minimumFractionDigits: 2, maximumFractionDigits: 3, signDisplay: "exceptZero" }) });
   const role = (id: string) => {
     const pair = catalog().heatMeter;
     if (pair?.feed === id) return <Tag tone="warning">{t("sensors.feed")}</Tag>;
@@ -156,39 +159,86 @@ function DeltaCard(): JSX.Element {
 
 type Window = "10" | "30" | "60";
 
-/** Two sensors on the same pipe: their mean difference and the offset that evens it out */
+/** One sensor against the reference, on the same pipe or in the same water bath */
+type Row = { sensor: SensorInfo; calibration: Calibration | null };
+
+/** All sensors in one place against a reference: each one's mean difference and the offset that evens it out */
 function CalibrationCard(): JSX.Element {
   const { catalog } = useCatalog();
   const locale = useLocale();
   const sensors = () => catalog().sensors;
-  // the pair until another sensor is chosen
-  const [chosenReference, setReference] = createSignal<string>();
-  const [chosenOther, setOther] = createSignal<string>();
-  const reference = () => chosenReference() ?? catalog().heatMeter?.feed ?? sensors()[0]?.id ?? "";
-  const other = () => chosenOther() ?? catalog().heatMeter?.return ?? sensors()[1]?.id ?? "";
+  const [chosen, setReference] = createSignal<string>();
+  const reference = () => chosen() ?? catalog().heatMeter?.feed ?? sensors()[0]?.id ?? "";
   const [window, setWindow] = createSignal<Window>("10");
   const time = useNow(30);
-  const result = createMemo(async () => {
+  const series = createMemo(async () => {
     const to = time();
-    const [a, b] = [reference(), other()];
-    if (!a || !b || a === b) return null;
-    const series = await fetchSeries("sensor", [a, b], to - Number(window()) * 60, to).catch(() => null);
-    const sa = series?.find((s) => s.param === a);
-    const sb = series?.find((s) => s.param === b);
-    return sa && sb ? calibrate(sa, sb) : null;
+    const ids = sensors().map((s) => s.id);
+    if (!ids.length) return [];
+    return (await fetchSeries("sensor", ids, to - Number(window()) * 60, to).catch(() => null)) ?? [];
   });
+  const rows = createMemo((): Row[] => {
+    const ref = series().find((s) => s.param === reference());
+    return sensors()
+      .filter((s) => s.id !== reference())
+      .map((sensor) => {
+        const own = series().find((s) => s.param === sensor.id);
+        return { sensor, calibration: ref && own ? calibrate(ref, own) : null };
+      });
+  });
+  const pick = () => {
+    const id = closestToMean(series());
+    if (id) setReference(id);
+  };
   const options = () => sensors().map((s) => ({ value: s.id, label: nameOf(s) }));
-  const otherSensor = () => sensors().find((s) => s.id === other());
   const k = (v: number, sign = true) =>
     t("units.kelvin", { value: locale.number(v, { minimumFractionDigits: 3, maximumFractionDigits: 3, signDisplay: sign ? "exceptZero" : "auto" }) });
+  const calibrated = () => rows().filter((r): r is Row & { calibration: Calibration } => r.calibration !== null);
+  const columns = (): Column<Row>[] => [
+    { key: "name", header: t("sensors.name"), cell: (r) => nameOf(r.sensor) },
+    // how much higher it reads than the reference
+    { key: "difference", header: t("sensors.difference"), cell: (r) => (r.calibration ? k(-r.calibration.mean) : "–"), align: "end", nowrap: true },
+    {
+      key: "spread",
+      header: t("sensors.spread"),
+      cell: (r) => (r.calibration ? k(r.calibration.spread, false) : "–"),
+      align: "end",
+      nowrap: true,
+      hideNarrow: true,
+    },
+    {
+      key: "compared",
+      header: t("sensors.compared"),
+      cell: (r) => (r.calibration ? t("sensors.minutes", { count: r.calibration.minutes }) : "–"),
+      align: "end",
+      nowrap: true,
+      hideNarrow: true,
+    },
+    { key: "offset", header: t("sensors.offset"), cell: (r) => (r.sensor.offset ? k(r.sensor.offset) : "–"), align: "end", nowrap: true, hideNarrow: true },
+    {
+      key: "newOffset",
+      header: t("sensors.newOffset"),
+      cell: (r) => (r.calibration ? k(suggestedOffset(r.calibration, r.sensor.offset)) : "–"),
+      align: "end",
+      nowrap: true,
+    },
+  ];
+  const toml = () =>
+    calibrated()
+      .map((r) => `[[sensor]]\nid = "${r.sensor.id}"\noffset = ${suggestedOffset(r.calibration, r.sensor.offset)}`)
+      .join("\n\n");
   return (
     <Card title={t("sensors.calibration")} icon={CrosshairIcon} level={2}>
       <Stack>
         <Text tone="muted">{t("sensors.calibrationHint")}</Text>
-        <Grid columns={useDevice().narrow() ? 1 : 2} gap={3}>
-          <Select label={t("sensors.reference")} options={options()} value={reference()} onChange={setReference} block />
-          <Select label={t("sensors.toCalibrate")} options={options()} value={other()} onChange={setOther} block />
-        </Grid>
+        <Cluster align="end">
+          <Stack grow>
+            <Select label={t("sensors.reference")} options={options()} value={reference()} onChange={setReference} block />
+          </Stack>
+          <Button icon={WandIcon} disabled={series().length < 2} onClick={pick}>
+            {t("sensors.pickReference")}
+          </Button>
+        </Cluster>
         <SegmentedControl
           label={t("sensors.window")}
           options={[
@@ -201,30 +251,14 @@ function CalibrationCard(): JSX.Element {
           block
         />
         <Loading fallback={<Skeleton lines={4} />}>
-          <Show when={result()} fallback={<Text tone="muted">{t("sensors.calibrationEmpty")}</Text>}>
-            {(c) => (
-              <Stack>
-                <DescriptionList
-                  items={[
-                    { label: t("sensors.meanDifference"), value: k(c().mean) },
-                    { label: t("sensors.spread"), value: k(c().spread, false) },
-                    { label: t("sensors.compared"), value: t("sensors.minutes", { count: c().minutes }) },
-                  ]}
-                />
-                <Show when={c().spread > 0.1}>
-                  <Callout tone="warning">{t("sensors.unsteady")}</Callout>
-                </Show>
-                <Show when={otherSensor()}>
-                  {(s) => (
-                    <CodeBlock
-                      language="toml"
-                      title={t("sensors.setOffset", { name: nameOf(s()) })}
-                      code={`[[sensor]]\nid = "${s().id}"\noffset = ${suggestedOffset(c(), s().offset)}`}
-                    />
-                  )}
-                </Show>
-              </Stack>
-            )}
+          <Show when={calibrated().length > 0} fallback={<Text tone="muted">{t("sensors.calibrationEmpty")}</Text>}>
+            <Stack>
+              <Table label={t("sensors.calibration")} columns={columns()} rows={rows()} rowKey={(r) => r.sensor.id} density="compact" />
+              <Show when={calibrated().some((r) => r.calibration.spread > 0.1)}>
+                <Callout tone="warning">{t("sensors.unsteady")}</Callout>
+              </Show>
+              <CodeBlock language="toml" title={t("sensors.newOffsets")} code={toml()} />
+            </Stack>
           </Show>
         </Loading>
       </Stack>

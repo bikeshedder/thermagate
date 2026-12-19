@@ -99,8 +99,9 @@ history: see "Upgrading from thermagate 0.2" in the README.
 - The heat lost outside the compressor's runs, from the heat meter's pair:
   `standbyLoss` (kWh) in the summaries.
 - A Sensors page (under Tools, with `[[sensor]]`): the sensors' values, the
-  pair's delta T against the heat pump's over 24 hours, calibration of two
-  sensors on the same pipe with the offset to set, and the standby check.
+  pair's delta T against the heat pump's over 24 hours, calibration of all
+  sensors against a reference (picked by hand or the one closest to their
+  mean) with the offsets to set, and the standby check.
   With a heat meter the dashboard shows the pair's heat and COPs, the heat
   pump's beside them.
 - The compressor's cycles (`/api/v1/history/cycles`, and a card on the
