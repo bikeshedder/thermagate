@@ -370,8 +370,10 @@ impl Meters {
     }
 }
 
-/// Below this many W the COP isn't worth showing
-const COP_MIN_WATTS: f64 = 50.0;
+/// Below this many W the COP now isn't worth showing: the compressor
+/// draws far more while it runs (about 1 kW), and as it stops the power
+/// falls within seconds while the heat lags – a COP of 70 for a moment
+const COP_MIN_WATTS: f64 = 300.0;
 
 /// A run's COP shows once it ran this long, in seconds
 const RUN_MIN_SECONDS: f64 = 60.0;
@@ -924,6 +926,9 @@ mod tests {
         // a value counts until the next one: the defrost's -2 kW lowers it
         let after = cop.heat(4.0, 760.0).run.unwrap();
         assert!(after < defrost.run.unwrap(), "{after}");
+        // stopping: the power falls first, the heat lags – no COP now
+        cop.power(Some(200.0), 995.0);
+        assert_eq!(cop.heat(4.0, 998.0).now, None);
         // stopped: the run-on adds heat with little electricity
         cop.compressor(false, 1000.0);
         cop.power(Some(30.0), 1000.0);
