@@ -150,21 +150,6 @@ const States = z.object({
 export type States = z.infer<typeof States>;
 
 /**
- * The live COP's buckets as points (x in ms), the line broken where buckets
- * are missing: the live COP only has a value while the compressor runs
- */
-export function copPoints(series: Series): { x: number; y: number }[] {
-  const points: { x: number; y: number }[] = [];
-  let last: number | undefined;
-  for (const [time, avg] of series.points) {
-    if (last !== undefined && time - last > series.step) points.push({ x: (last + series.step) * 1000, y: Number.NaN });
-    points.push({ x: time * 1000, y: avg });
-    last = time;
-  }
-  return points;
-}
-
-/**
  * The series on one time axis: every bucket time of any series. A series
  * without a bucket there keeps its last value within its own bucket, and is
  * NaN beyond it (the chart's line breaks): before it was recorded, or where
@@ -233,7 +218,7 @@ export function clock(seconds: number): string {
 /** A COP axis ends here at the latest: an air-to-water heat pump stays below it, and higher values are artifacts (a run-on's heat over little electricity, a start's first minute) */
 export const COP_AXIS_MAX = 8;
 
-/** The top of a COP axis: automatic, or [COP_AXIS_MAX] if a value is above it – that one is cut off */
-export function copAxisMax(series: { points: { y: number }[] }[]): number | undefined {
-  return series.some((s) => s.points.some((p) => p.y > COP_AXIS_MAX)) ? COP_AXIS_MAX : undefined;
+/** The top of a COP axis: automatic, or [COP_AXIS_MAX] if one of the values is above it – that one is cut off */
+export function copAxisMax(values: number[]): number | undefined {
+  return values.some((v) => v > COP_AXIS_MAX) ? COP_AXIS_MAX : undefined;
 }

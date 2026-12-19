@@ -1,11 +1,12 @@
-import { Card, LineChart, type LineSeries, SegmentedControl, Skeleton, Stack, Text, useDevice, useLocale } from "@kiesel-ui/kiesel";
+import { Card, LineChart, type LineSeries, SegmentedControl, Skeleton, Stack, Text, TimeChart, useDevice, useLocale } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { Activity as ActivityIcon } from "lucide";
 import { Loading, Match, Show, Switch, createMemo, createSignal } from "solid-js";
 import { useCatalog } from "../../contexts/catalog";
 import { t } from "../../i18n";
 import { useNow } from "./live";
-import { DAY, type Day, copAxisMax, copPoints, fetchDaily, fetchSeries } from "./stats";
+import { modeBands, useModeLabel } from "./modes";
+import { DAY, type Day, align, copAxisMax, fetchDaily, fetchSeries, fetchStates } from "./stats";
 
 type Range = "day" | "week";
 
@@ -51,62 +52,67 @@ export function CopCard(): JSX.Element {
   );
 }
 
-/** Every `every` full hours from..to (hours since a midnight) */
-const hourTicks = (from: number, to: number, every: number) =>
-  Array.from({ length: Math.floor(to / every) - Math.ceil(from / every) + 1 }, (_, i) => (Math.ceil(from / every) + i) * every);
-
 const copFormat = (locale: ReturnType<typeof useLocale>) => (v: number) => locale.number(v, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 
 /** The live COPs of the last 24 hours – now and of the run – with gaps between the runs */
 function LiveCop(): JSX.Element {
   const locale = useLocale();
-  const device = useDevice();
   const { catalog } = useCatalog();
   const ext = () => catalog().heatMeter != null;
   const time = useNow(300);
+  const modeLabel = useModeLabel();
   const data = createMemo(async () => {
     const to = time();
     const from = to - DAY;
-    const params = ext() ? ["cop_ext", "cop_run_ext", "cop", "cop_run"] : ["cop", "cop_run"];
-    const series = await fetchSeries("derived", params, from, to).catch(() => null);
-    // x in hours since the midnight before: the axis' round steps are full hours
-    const zero = midnight(from);
-    const hours = (ms: number) => (ms / 1000 - zero) / 3600;
-    const points = (param: string) => {
-      const s = series?.find((x) => x.param === param);
-      return (s ? copPoints(s) : []).map((p) => ({ x: hours(p.x), y: p.y }));
-    };
+    const lines = ext()
+      ? [
+          { param: "cop_ext", label: t("dashboard.cop.live"), tone: "accent" },
+          { param: "cop_run_ext", label: t("dashboard.cop.run"), tone: "warning" },
+          { param: "cop", label: t("dashboard.cop.liveRocon"), tone: "info" },
+          { param: "cop_run", label: t("dashboard.cop.runRocon"), tone: "neutral" },
+        ]
+      : [
+          { param: "cop", label: t("dashboard.cop.live"), tone: "accent" },
+          { param: "cop_run", label: t("dashboard.cop.run"), tone: "warning" },
+        ];
+    const [series, states] = await Promise.all([
+      fetchSeries(
+        "derived",
+        lines.map((l) => l.param),
+        from,
+        to,
+      ),
+      fetchStates("hg1", "mode", from, to),
+    ]).catch(() => [null, null] as const);
+    const found = lines.flatMap((l) => {
+      const s = series?.find((x) => x.param === l.param);
+      return s?.points.length ? [{ line: l, series: s }] : [];
+    });
+    const { times, values } = align(found.map((f) => f.series));
+    // empty samples at both ends: the plot spans the whole 24 hours, the line breaking before and after the runs
     return {
-      from: hours(from * 1000),
-      to: hours(to * 1000),
-      lines: ext()
-        ? [
-            { label: t("dashboard.cop.live"), points: points("cop_ext"), tone: "accent" },
-            { label: t("dashboard.cop.run"), points: points("cop_run_ext"), tone: "warning" },
-            { label: t("dashboard.cop.liveRocon"), points: points("cop"), tone: "info" },
-            { label: t("dashboard.cop.runRocon"), points: points("cop_run"), tone: "neutral" },
-          ]
-        : [
-            { label: t("dashboard.cop.live"), points: points("cop"), tone: "accent" },
-            { label: t("dashboard.cop.run"), points: points("cop_run"), tone: "warning" },
-          ],
+      times: [from, ...times, to].map((s) => s * 1000),
+      series: found.map((f, i) => ({ label: f.line.label, tone: f.line.tone, values: [Number.NaN, ...values[i], Number.NaN] })),
+      bands: modeBands(states, from, to, modeLabel),
     };
   });
-  /** Hours since the midnight before as the time of day – right for 24 hours, a change of clocks aside */
-  const timeFormat = (hours: number) => locale.time(Math.round((((hours % 24) + 24) % 24) * 60) % (24 * 60));
+  const timeFormat = (ms: number) => {
+    const d = new Date(ms);
+    return locale.time(d.getHours() * 60 + d.getMinutes());
+  };
   return (
     <Loading fallback={<Skeleton lines={6} />}>
-      <Show when={data().lines.some((l) => l.points.length > 0)} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
-        <LineChart
+      <Show when={data().series.length > 0} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
+        <TimeChart
           label={t("dashboard.cop.title")}
-          series={data().lines}
-          xMin={data().from}
-          xMax={data().to}
-          yMin={0}
-          yMax={copAxisMax(data().lines)}
-          xTicks={hourTicks(data().from, data().to, device.narrow() ? 6 : 3)}
-          xFormat={timeFormat}
-          yFormat={copFormat(locale)}
+          kind="line"
+          times={data().times}
+          series={data().series}
+          bands={data().bands}
+          max={copAxisMax(data().series.flatMap((s) => s.values))}
+          format={copFormat(locale)}
+          timeFormat={timeFormat}
+          height="240px"
         />
       </Show>
     </Loading>
@@ -159,7 +165,7 @@ function DailyCop(): JSX.Element {
           xMin={0}
           xMax={6}
           yMin={0}
-          yMax={copAxisMax(series())}
+          yMax={copAxisMax(series().flatMap((s) => s.points.map((p) => p.y)))}
           xFormat={weekday}
           yFormat={copFormat(locale)}
         />

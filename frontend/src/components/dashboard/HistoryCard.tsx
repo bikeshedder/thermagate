@@ -2,10 +2,10 @@ import { Card, SegmentedControl, Skeleton, Stack, Text, type TimeBand, TimeChart
 import type { JSX } from "@solidjs/web";
 import { ChartLine as ChartLineIcon } from "lucide";
 import { Loading, Show, createMemo, createSignal } from "solid-js";
-import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
-import { language, t } from "../../i18n";
-import { codeOf, useNow } from "./live";
-import { DAY, type Series, type States, align, fetchSeries, lowest, fetchStates } from "./stats";
+import { t } from "../../i18n";
+import { useNow } from "./live";
+import { modeBands, useModeLabel } from "./modes";
+import { DAY, type Series, align, fetchSeries, lowest, fetchStates } from "./stats";
 
 type Range = "day" | "week" | "month";
 const SPAN: Record<Range, number> = { day: DAY, week: 7 * DAY, month: 30 * DAY };
@@ -18,46 +18,19 @@ const LINES = [
   { param: "outside_temp", label: "dashboard.history.outside", tone: "neutral" },
 ] as const;
 
-/** The tone of each mode in the band; the others are neutral */
-const MODE_TONE: Record<string, string> = {
-  Heating: "warning",
-  HotWater: "success",
-  Defrost: "accent",
-  Cooling: "info",
-};
-
 type Data = {
   times: number[];
   series: { label: string; values: number[]; tone: string }[];
   bands: TimeBand[];
 };
 
-/** The mode's spans from..to (unix seconds), as bands in ms */
-function modeBands(states: States | null, from: number, to: number, label: (code: string | undefined) => string): TimeBand[] {
-  if (!states) return [];
-  const changes: [number, string | undefined, boolean][] = [
-    [from, codeOf(states.initial ?? undefined), states.initial == null],
-    ...states.changes.map(([t, v]): [number, string | undefined, boolean] => [t, codeOf(v ?? undefined), v == null]),
-  ];
-  return changes.map(([start, code, unknown], i) => ({
-    from: start * 1000,
-    to: (changes[i + 1]?.[0] ?? to) * 1000,
-    label: unknown ? t("dashboard.history.unknown") : label(code),
-    tone: unknown ? "unknown" : (MODE_TONE[code ?? ""] ?? "neutral"),
-  }));
-}
-
 /** The temperatures of the last day, week or month, with what the heat pump did */
 export function HistoryCard(): JSX.Element {
   const [range, setRange] = createSignal<Range>("day");
-  const { params } = useCatalog();
   const locale = useLocale();
   const device = useDevice();
   const time = useNow(300);
-  const modeLabel = (code: string | undefined) => {
-    const variant = variantsOf(params().get("mode")).find((v) => v.code === code);
-    return variant ? localized(variant.label, language()) : (code ?? "");
-  };
+  const modeLabel = useModeLabel();
   const raw = createMemo(async () => {
     const to = time();
     const from = to - SPAN[range()];
