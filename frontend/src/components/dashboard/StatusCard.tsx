@@ -1,6 +1,15 @@
 import { Callout, Card, Grid, Skeleton, Stat, Text, useLocale, useDevice } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
-import { Droplet as DropletIcon, Flame as FlameIcon, Gauge as GaugeIcon, Plug as PlugIcon, Power as PowerIcon, Snowflake as SnowflakeIcon, Sun as SunIcon, Zap as ZapIcon } from "lucide";
+import {
+  Droplet as DropletIcon,
+  Flame as FlameIcon,
+  Gauge as GaugeIcon,
+  Plug as PlugIcon,
+  Power as PowerIcon,
+  Snowflake as SnowflakeIcon,
+  Sun as SunIcon,
+  Zap as ZapIcon,
+} from "lucide";
 import { Loading, Show, createMemo } from "solid-js";
 import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
@@ -19,6 +28,9 @@ const PART = {
 
 const TONE = { Heating: "warning", HotWater: "info", Defrost: "info", Cooling: "info" } as const;
 const ICON = { Heating: FlameIcon, HotWater: DropletIcon, Defrost: SnowflakeIcon, Cooling: SnowflakeIcon };
+
+/** l/h from which the pump moves water – below it no heat output shows with the compressor off */
+const MIN_FLOW = 100;
 
 /** What the heat pump does right now: its mode and compressor, and the figures that matter */
 export function StatusCard(): JSX.Element {
@@ -50,13 +62,15 @@ export function StatusCard(): JSX.Element {
     if (compressor() === undefined) return t("dashboard.status.compressorUnknown");
     if (!compressor()) return t("dashboard.status.compressorOff");
     const since = day()?.compressor?.runningSince;
-    return since
-      ? t("dashboard.status.compressorOnFor", { time: locale.timeSpan(Math.max(60, time() - since), 2) })
-      : t("dashboard.status.compressorOn");
+    return since ? t("dashboard.status.compressorOnFor", { time: locale.timeSpan(Math.max(60, time() - since), 2) }) : t("dashboard.status.compressorOn");
   };
 
   /** A meter is configured: its values come under the device "meter" */
   const metered = () => live.entry("meter", "power") !== undefined;
+  /** The pump moves water: the heat pump's heat goes on after the compressor stops (its run-on), and is lost while it stands */
+  const flowing = () => (live.number("hg1", "volume_flow") ?? 0) >= MIN_FLOW;
+  /** The heat output: while the compressor runs, and with the external pair whenever the pump moves water – the heat pump's own sensors sit off by an offset then */
+  const heatShown = () => compressor() || (ext() && flowing());
   const copNow = () => (compressor() ? live.number("derived", ext() ? "cop_ext" : "cop") : undefined);
   /** The meter's COP – the external pair's if there is one – or without a meter the counters' with enough kWh */
   const cop = (s: Summary | null) => {
@@ -105,7 +119,7 @@ export function StatusCard(): JSX.Element {
           size={size()}
           label={t("dashboard.status.heatOutput")}
           icon={FlameIcon}
-          value={compressor() ? t("units.kilowatt", { value: n(live.number("derived", ext() ? "heat_power_ext" : "heat_power")) }) : "–"}
+          value={heatShown() ? t("units.kilowatt", { value: n(live.number("derived", ext() ? "heat_power_ext" : "heat_power")) }) : "–"}
           delta={
             <Text tone="muted" tabular>
               {t("dashboard.status.flowSpread", {
@@ -127,9 +141,7 @@ export function StatusCard(): JSX.Element {
             value={power(live.number("meter", "power"))}
             delta={
               <Loading fallback={<Skeleton lines={1} />}>
-                <Show when={day()?.electricity}>
-                  {(e) => <Text tone="muted">{meteredParts(e().parts, e().missing)}</Text>}
-                </Show>
+                <Show when={day()?.electricity}>{(e) => <Text tone="muted">{meteredParts(e().parts, e().missing)}</Text>}</Show>
               </Loading>
             }
           />
@@ -179,9 +191,7 @@ export function StatusCard(): JSX.Element {
             value={n(live.number("derived", ext() ? "cop_run_ext" : "cop_run"))}
             delta={
               <Text tone="muted">
-                <Show when={compressor() && day()?.compressor?.runningSince}>
-                  {(since) => t("dashboard.status.runSince", { time: clock(since()) })}
-                </Show>
+                <Show when={compressor() && day()?.compressor?.runningSince}>{(since) => t("dashboard.status.runSince", { time: clock(since()) })}</Show>
                 <Show when={ext()}>
                   <Show when={compressor() && day()?.compressor?.runningSince}>{" · "}</Show>
                   {t("dashboard.status.rocon", { value: n(live.number("derived", "cop_run")) })}
@@ -197,9 +207,7 @@ export function StatusCard(): JSX.Element {
           value={celsius(live.number("hg1", "outside_temp"))}
           delta={
             <Loading fallback={<Skeleton lines={1} />}>
-              <Show when={day()?.outsideTemp}>
-                {(temp) => <Text tone="muted">{t("dashboard.status.average24h", { value: celsius(temp().avg) })}</Text>}
-              </Show>
+              <Show when={day()?.outsideTemp}>{(temp) => <Text tone="muted">{t("dashboard.status.average24h", { value: celsius(temp().avg) })}</Text>}</Show>
             </Loading>
           }
         />
