@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { align, copPoints } from "./stats";
+import { COP_AXIS_MAX, align, copAxisMax, copPoints } from "./stats";
 
 describe("copPoints", () => {
   test("breaks the line where buckets are missing", () => {
@@ -31,7 +31,11 @@ describe("align", () => {
   });
 
   test("a series is NaN before it was recorded and across its gaps", () => {
-    const always = series("a", 60, [0, 60, 120, 180, 240].map((t) => [t, 1]));
+    const always = series(
+      "a",
+      60,
+      [0, 60, 120, 180, 240].map((t) => [t, 1]),
+    );
     const late = series("b", 60, [
       [120, 2],
       [240, 3],
@@ -49,5 +53,15 @@ describe("align", () => {
     ]);
     const hourly = series("b", 3600, [[0, 5]]);
     expect(align([minutes, hourly]).values[1]).toEqual([5, 5]);
+  });
+});
+
+describe("copAxisMax", () => {
+  test("automatic up to the cap, the cap above it", () => {
+    const series = (...ys: number[]) => [{ points: ys.map((y, x) => ({ x, y })) }];
+    expect(copAxisMax(series(3.2, 4.8, Number.NaN))).toBeUndefined();
+    expect(copAxisMax(series(3.2, COP_AXIS_MAX))).toBeUndefined();
+    expect(copAxisMax(series(3.2, 23.9))).toBe(COP_AXIS_MAX);
+    expect(copAxisMax([])).toBeUndefined();
   });
 });

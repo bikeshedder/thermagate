@@ -229,3 +229,11 @@ export function clock(seconds: number): string {
   const [h, m] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60)];
   return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${two(m)}:${two(s % 60)}`;
 }
+
+/** A COP axis ends here at the latest: an air-to-water heat pump stays below it, and higher values are artifacts (a run-on's heat over little electricity, a start's first minute) */
+export const COP_AXIS_MAX = 8;
+
+/** The top of a COP axis: automatic, or [COP_AXIS_MAX] if a value is above it – that one is cut off */
+export function copAxisMax(series: { points: { y: number }[] }[]): number | undefined {
+  return series.some((s) => s.points.some((p) => p.y > COP_AXIS_MAX)) ? COP_AXIS_MAX : undefined;
+}

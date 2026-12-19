@@ -82,7 +82,8 @@ history: see "Upgrading from thermagate 0.2" in the README.
   (heating, hot water, cooling, defrost, standby), the 7 days with the COP
   for heating and for hot water. The COP now and of the run show side by
   side. A COP card graphs both of the last 24 hours and each day's COP
-  (overall, heating, hot water) of the last 7.
+  (overall, heating, hot water) of the last 7; its axis ends at 8 at the
+  latest, higher values are cut off.
 - External temperature sensors over MQTT (`[[sensor]]`): live under the
   device `sensor`, recorded, with an offset per sensor.
 - A heat meter from an external feed/return pair (`[[heat_meter]]`):

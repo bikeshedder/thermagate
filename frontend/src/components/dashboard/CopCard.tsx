@@ -5,7 +5,7 @@ import { Loading, Match, Show, Switch, createMemo, createSignal } from "solid-js
 import { useCatalog } from "../../contexts/catalog";
 import { t } from "../../i18n";
 import { useNow } from "./live";
-import { DAY, type Day, copPoints, fetchDaily, fetchSeries } from "./stats";
+import { DAY, type Day, copAxisMax, copPoints, fetchDaily, fetchSeries } from "./stats";
 
 type Range = "day" | "week";
 
@@ -55,8 +55,7 @@ export function CopCard(): JSX.Element {
 const hourTicks = (from: number, to: number, every: number) =>
   Array.from({ length: Math.floor(to / every) - Math.ceil(from / every) + 1 }, (_, i) => (Math.ceil(from / every) + i) * every);
 
-const copFormat = (locale: ReturnType<typeof useLocale>) => (v: number) =>
-  locale.number(v, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const copFormat = (locale: ReturnType<typeof useLocale>) => (v: number) => locale.number(v, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 
 /** The live COPs of the last 24 hours – now and of the run – with gaps between the runs */
 function LiveCop(): JSX.Element {
@@ -104,6 +103,7 @@ function LiveCop(): JSX.Element {
           xMin={data().from}
           xMax={data().to}
           yMin={0}
+          yMax={copAxisMax(data().lines)}
           xTicks={hourTicks(data().from, data().to, device.narrow() ? 6 : 3)}
           xFormat={timeFormat}
           yFormat={copFormat(locale)}
@@ -153,7 +153,16 @@ function DailyCop(): JSX.Element {
   return (
     <Loading fallback={<Skeleton lines={6} />}>
       <Show when={any()} fallback={<Text tone="muted">{t("dashboard.cop.dailyEmpty")}</Text>}>
-        <LineChart label={t("dashboard.cop.title")} series={series()} xMin={0} xMax={6} yMin={0} xFormat={weekday} yFormat={copFormat(locale)} />
+        <LineChart
+          label={t("dashboard.cop.title")}
+          series={series()}
+          xMin={0}
+          xMax={6}
+          yMin={0}
+          yMax={copAxisMax(series())}
+          xFormat={weekday}
+          yFormat={copFormat(locale)}
+        />
       </Show>
     </Loading>
   );
