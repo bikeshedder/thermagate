@@ -61,7 +61,12 @@ function TodayList(props: { summary: Summary }): JSX.Element {
             <Meter
               label={t("dashboard.today.byMode")}
               segments={modeSegments(e().byMode)}
-              max={Math.max(e().total ?? 0, 0.001)}
+              // the parts may add up to a little more than the rounded total: not over the top
+              max={Math.max(
+                e().total ?? 0,
+                modeSegments(e().byMode).reduce((sum, x) => sum + x.value, 0),
+                0.001,
+              )}
               valueText={kwh(e().total, 1)}
             />
           </Show>
