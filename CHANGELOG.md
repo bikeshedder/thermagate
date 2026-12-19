@@ -81,7 +81,7 @@ history: see "Upgrading from thermagate 0.2" in the README.
   today's electricity to 0.1 kWh. Today and the last 7 days show it by mode
   (heating, hot water, cooling, defrost, standby), the 7 days with the COP
   for heating and for hot water. The COP now and of the run show side by
-  side. A COP card graphs either of the last 24 hours (Instantaneous or
+  side. A COP card graphs either of the last 24 hours (Instant or
   Run), with the mode, and each day's COP (overall, heating, hot water) of
   the last 7; its axis ends at 8 at the latest, higher values are cut off.
 - External temperature sensors over MQTT (`[[sensor]]`): live under the

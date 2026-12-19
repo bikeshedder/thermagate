@@ -83,7 +83,7 @@
   "cop.day": "24 hours",
   "cop.week": "7 days",
   "cop.kind": "Which COP",
-  "cop.instant": "Instantaneous",
+  "cop.instant": "Instant",
   "cop.run": "Run",
   "cop.rocon": "COP (RoCon)",
   "cop.overall": "Overall",
