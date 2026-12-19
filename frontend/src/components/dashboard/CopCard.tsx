@@ -1,4 +1,4 @@
-import { Card, LineChart, type LineSeries, SegmentedControl, Skeleton, Stack, Text, TimeChart, useDevice, useLocale } from "@kiesel-ui/kiesel";
+import { Card, Cluster, LineChart, type LineSeries, SegmentedControl, Skeleton, Stack, Text, TimeChart, useDevice, useLocale } from "@kiesel-ui/kiesel";
 import type { JSX } from "@solidjs/web";
 import { Activity as ActivityIcon } from "lucide";
 import { Loading, Match, Show, Switch, createMemo, createSignal } from "solid-js";
@@ -9,6 +9,8 @@ import { modeBands, useModeLabel } from "./modes";
 import { DAY, type Day, align, copAxisMax, fetchDaily, fetchSeries, fetchStates } from "./stats";
 
 type Range = "day" | "week";
+/** Which COP of the 24 hours: the heat over the power at each moment, or over the run so far */
+type Kind = "instant" | "run";
 
 /** Local midnight `days` before the day of `time` (unix seconds) */
 function midnight(time: number, days = 0): number {
@@ -32,16 +34,37 @@ export function CopCard(): JSX.Element {
     { value: "day" as const, label: t("dashboard.cop.day") },
     { value: "week" as const, label: t("dashboard.cop.week") },
   ];
-  const rangeControl = () => (
-    <SegmentedControl label={t("dashboard.cop.range")} hideLabel block={device.narrow()} options={options()} value={range()} onChange={setRange} />
+  const [kind, setKind] = createSignal<Kind>("instant");
+  const kinds = () => [
+    { value: "instant" as const, label: t("dashboard.cop.instant") },
+    { value: "run" as const, label: t("dashboard.cop.run") },
+  ];
+  const controls = () => (
+    <>
+      <Show when={range() === "day"}>
+        <SegmentedControl label={t("dashboard.cop.kind")} hideLabel block={device.narrow()} options={kinds()} value={kind()} onChange={setKind} />
+      </Show>
+      <SegmentedControl label={t("dashboard.cop.range")} hideLabel block={device.narrow()} options={options()} value={range()} onChange={setRange} />
+    </>
   );
   return (
-    <Card title={t("dashboard.cop.title")} icon={ActivityIcon} level={2} actions={device.narrow() ? undefined : rangeControl()}>
+    <Card
+      title={t("dashboard.cop.title")}
+      icon={ActivityIcon}
+      level={2}
+      actions={
+        device.narrow() ? undefined : (
+          <Cluster gap={4} align="center">
+            {controls()}
+          </Cluster>
+        )
+      }
+    >
       <Stack>
-        <Show when={device.narrow()}>{rangeControl()}</Show>
+        <Show when={device.narrow()}>{controls()}</Show>
         <Switch>
           <Match when={range() === "day"}>
-            <LiveCop />
+            <LiveCop kind={kind()} />
           </Match>
           <Match when={range() === "week"}>
             <DailyCop />
@@ -54,8 +77,8 @@ export function CopCard(): JSX.Element {
 
 const copFormat = (locale: ReturnType<typeof useLocale>) => (v: number) => locale.number(v, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 
-/** The live COPs of the last 24 hours – now and of the run – with gaps between the runs */
-function LiveCop(): JSX.Element {
+/** The live COPs of the last 24 hours – at each moment or of the run so far – with gaps between the runs */
+function LiveCop(props: { kind: Kind }): JSX.Element {
   const locale = useLocale();
   const { catalog } = useCatalog();
   const ext = () => catalog().heatMeter != null;
@@ -64,28 +87,24 @@ function LiveCop(): JSX.Element {
   const data = createMemo(async () => {
     const to = time();
     const from = to - DAY;
+    const params = ext() ? ["cop_ext", "cop_run_ext", "cop", "cop_run"] : ["cop", "cop_run"];
+    const [series, states] = await Promise.all([fetchSeries("derived", params, from, to), fetchStates("hg1", "mode", from, to)]).catch(
+      () => [null, null] as const,
+    );
+    return { from, to, series: series ?? [], bands: modeBands(states, from, to, modeLabel) };
+  });
+  /** The kind's lines: the external pair's with the heat pump's beside it, or the heat pump's alone */
+  const chart = createMemo(() => {
+    const { from, to, series, bands } = data();
+    const run = props.kind === "run" ? "_run" : "";
     const lines = ext()
       ? [
-          { param: "cop_ext", label: t("dashboard.cop.live"), tone: "accent" },
-          { param: "cop_run_ext", label: t("dashboard.cop.run"), tone: "warning" },
-          { param: "cop", label: t("dashboard.cop.liveRocon"), tone: "info" },
-          { param: "cop_run", label: t("dashboard.cop.runRocon"), tone: "neutral" },
+          { param: `cop${run}_ext`, label: t("dashboard.cop.title"), tone: "accent" },
+          { param: `cop${run}`, label: t("dashboard.cop.rocon"), tone: "neutral" },
         ]
-      : [
-          { param: "cop", label: t("dashboard.cop.live"), tone: "accent" },
-          { param: "cop_run", label: t("dashboard.cop.run"), tone: "warning" },
-        ];
-    const [series, states] = await Promise.all([
-      fetchSeries(
-        "derived",
-        lines.map((l) => l.param),
-        from,
-        to,
-      ),
-      fetchStates("hg1", "mode", from, to),
-    ]).catch(() => [null, null] as const);
+      : [{ param: `cop${run}`, label: t("dashboard.cop.title"), tone: "accent" }];
     const found = lines.flatMap((l) => {
-      const s = series?.find((x) => x.param === l.param);
+      const s = series.find((x) => x.param === l.param);
       return s?.points.length ? [{ line: l, series: s }] : [];
     });
     const { times, values } = align(found.map((f) => f.series));
@@ -93,7 +112,7 @@ function LiveCop(): JSX.Element {
     return {
       times: [from, ...times, to].map((s) => s * 1000),
       series: found.map((f, i) => ({ label: f.line.label, tone: f.line.tone, values: [Number.NaN, ...values[i], Number.NaN] })),
-      bands: modeBands(states, from, to, modeLabel),
+      bands,
     };
   });
   const timeFormat = (ms: number) => {
@@ -102,14 +121,14 @@ function LiveCop(): JSX.Element {
   };
   return (
     <Loading fallback={<Skeleton lines={6} />}>
-      <Show when={data().series.length > 0} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
+      <Show when={chart().series.length > 0} fallback={<Text tone="muted">{t("dashboard.cop.liveEmpty")}</Text>}>
         <TimeChart
           label={t("dashboard.cop.title")}
           kind="line"
-          times={data().times}
-          series={data().series}
-          bands={data().bands}
-          max={copAxisMax(data().series.flatMap((s) => s.values))}
+          times={chart().times}
+          series={chart().series}
+          bands={chart().bands}
+          max={copAxisMax(chart().series.flatMap((s) => s.values))}
           format={copFormat(locale)}
           timeFormat={timeFormat}
           height="240px"
