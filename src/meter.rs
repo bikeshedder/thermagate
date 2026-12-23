@@ -375,6 +375,10 @@ impl Meters {
 /// falls within seconds while the heat lags – a COP of 70 for a moment
 const COP_MIN_WATTS: f64 = 300.0;
 
+/// For this many seconds after a defrost the COP now isn't shown: the
+/// water it cooled passes the sensors, then warmer water
+const COP_AFTER_DEFROST: f64 = 120.0;
+
 /// A run's COP shows once it ran this long, in seconds
 const RUN_MIN_SECONDS: f64 = 60.0;
 
@@ -404,8 +408,8 @@ pub const BLIP_LEN: f64 = 60.0;
 /// The live COPs, at a heat value
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Cops {
-    /// The heat now over the power now, while the compressor runs and
-    /// doesn't defrost
+    /// The heat now over the power now, while the compressor runs for a
+    /// request, not in or right after a defrost
     pub now: Option<f64>,
     /// The heat over the electricity of the run so far: from the
     /// compressor's start through the pump's run-on, defrosts included;
@@ -579,7 +583,14 @@ impl LiveCop {
         }
         let watts = self.power.map(|(_, w)| w);
         let now = match (self.compressor, watts) {
-            (Some(true), Some(w)) if !self.defrost && self.blip.is_none() && w >= COP_MIN_WATTS => {
+            // with no request it's about to stop: the power falls first
+            (Some(true), Some(w))
+                if !self.defrost
+                    && !self.idle
+                    && self.defrost_ended.is_none_or(|e| t - e > COP_AFTER_DEFROST)
+                    && self.blip.is_none()
+                    && w >= COP_MIN_WATTS =>
+            {
                 Some(kw * 1000.0 / w)
             }
             _ => None,
@@ -924,8 +935,14 @@ mod tests {
         assert_eq!(defrost.now, None);
         cop.mode(Some("Heating"), 760.0);
         // a value counts until the next one: the defrost's -2 kW lowers it
-        let after = cop.heat(4.0, 760.0).run.unwrap();
-        assert!(after < defrost.run.unwrap(), "{after}");
+        let after = cop.heat(4.0, 760.0);
+        assert!(after.run.unwrap() < defrost.run.unwrap(), "{after:?}");
+        // right after the defrost: no COP now yet
+        assert_eq!(after.now, None);
+        assert_eq!(cop.heat(4.0, 890.0).now, Some(4.0));
+        // no request: it's about to stop
+        cop.mode(Some("NoRequest"), 900.0);
+        assert_eq!(cop.heat(4.0, 930.0).now, None);
         // stopping: the power falls first, the heat lags – no COP now
         cop.power(Some(200.0), 995.0);
         assert_eq!(cop.heat(4.0, 998.0).now, None);

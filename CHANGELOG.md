@@ -71,8 +71,8 @@ history: see "Upgrading from thermagate 0.2" in the README.
   electricity and heat by mode, with a COP for heating, hot water and
   cooling (a defrost counted in the mode it interrupted).
 - Live COPs with a meter (also in Home Assistant, and recorded): `cop`, the
-  heat output now over the metered power now, while the compressor runs and
-  doesn't defrost; `cop_run`, the heat over the electricity of the
+  heat output now over the metered power now, while the compressor runs
+  for a request, not in a defrost or the 2 minutes after it; `cop_run`, the heat over the electricity of the
   compressor's run so far – from its start through the pump's run-on,
   defrosts and the stops around them included – and after the run the last
   run's.
