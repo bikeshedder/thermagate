@@ -170,7 +170,7 @@ export function align(series: Series[]): { times: number[]; values: number[][] }
 }
 
 /** The smallest of the values that are known, `floor` at most */
-export const lowest = (values: number[], floor = 0) => Math.min(floor, ...values.filter(Number.isFinite));
+export const lowest = (values: number[], floor = 0) => values.reduce((low, v) => (Number.isFinite(v) && v < low ? v : low), floor);
 
 export const HOUR = 60 * 60;
 export const DAY = 24 * HOUR;

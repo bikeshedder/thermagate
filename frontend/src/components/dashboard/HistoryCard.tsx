@@ -22,6 +22,8 @@ type Data = {
   times: number[];
   series: { label: string; values: number[]; tone: string }[];
   bands: TimeBand[];
+  /** The value axis' bottom: the lowest value rounded down to 5 */
+  min: number;
 };
 
 /** The temperatures of the last day, week or month, with what the heat pump did */
@@ -59,6 +61,7 @@ export function HistoryCard(): JSX.Element {
         return { label: t(line.label), values: values[i], tone: line.tone };
       }),
       bands: modeBands(states, compressor, from, to, modeLabel),
+      min: Math.floor(lowest(values.flat()) / 5) * 5,
     };
   });
   const celsius = (v: number) => t("units.celsius", { value: locale.number(v, { maximumFractionDigits: 1 }) });
@@ -89,7 +92,7 @@ export function HistoryCard(): JSX.Element {
                 times={d().times}
                 series={d().series}
                 bands={d().bands}
-                min={Math.floor(lowest(d().series.flatMap((s) => s.values)) / 5) * 5}
+                min={d().min}
                 format={celsius}
                 timeFormat={timeFormat}
                 height="240px"
