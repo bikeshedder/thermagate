@@ -112,11 +112,11 @@ history: see "Upgrading from thermagate 0.2" in the README.
   defrost – a moment before it, a pause of a few minutes after it – and a
   gateway restart of up to 2 minutes don't split a cycle. Nor does a blip of
   the compressor with no request, within a minute after a stop and up to a
-  minute long: it is no start, in the summary and the live COP neither. Each
-  cycle lists
-  its parts too: every defrost, from its start until the compressor heats
-  again, and the runs between them; the card shows them with "Defrosts
-  separately".
+  minute long: it is no start, in the summary and the live COP neither. A
+  cycle that started before the time range and reaches into it is listed
+  too. Each cycle lists its parts too: every defrost, from its start until
+  the compressor heats again, and the runs between them; the card shows
+  them with "Defrosts separately".
 - The heat output of the heat pump alone (`heat_power_phx`), measured after
   the plate heat exchanger, before the backup heater.
 - Jump to a page or a parameter from the search in the top bar (Ctrl+K / ⌘K):

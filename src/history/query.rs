@@ -43,6 +43,9 @@ const MAX_DAYS: usize = 400;
 /// How far back a run that is still going is looked for
 const LOOKBACK: i64 = 2 * 86400;
 
+/// How far back a cycle that reaches into the cycles' window is looked for
+const CYCLE_LOOKBACK: i64 = 12 * 3600;
+
 /// The params the statistics are made of: (device, param)
 const COMPRESSOR: (&str, &str) = ("outdoor", "status_compressor");
 const MODE: (&str, &str) = ("hg1", "mode");
@@ -917,7 +920,10 @@ impl Ctx<'_> {
     /// A stop that belongs to a defrost (see [`defrost_stop`]) doesn't end
     /// the cycle if the compressor starts again within [`RUN_ON_MAX`]; if
     /// it doesn't, the run-on lasts that long: the heat is below 0 then.
-    fn spans(&self, from: i64, to: i64) -> rusqlite::Result<Spans> {
+    ///
+    /// With `overlapping` a cycle that started before `from` (up to
+    /// [`CYCLE_LOOKBACK`]) and may reach into it is kept too.
+    fn spans(&self, from: i64, to: i64, overlapping: bool) -> rusqlite::Result<Spans> {
         let mut spans = Spans::default();
         let Some(id) = self.series_id(COMPRESSOR.0, COMPRESSOR.1)? else {
             return Ok(spans);
@@ -925,7 +931,9 @@ impl Ctx<'_> {
         let to_now = to.min(self.now);
         let gap = RUN_ON_MAX as i64;
         // a run-on may reach past `to`, and the run needs the off before it
-        let timeline = self.compressor_timeline(id, from - 3600, (to_now + gap).min(self.now))?;
+        let lookback = if overlapping { CYCLE_LOOKBACK } else { 3600 };
+        let timeline =
+            self.compressor_timeline(id, from - lookback, (to_now + gap).min(self.now))?;
         let all = compressor_runs(&timeline, RESTART_BRIDGE);
         spans.defrosts = self.defrosts(timeline.from, timeline.to)?;
         let joined: Vec<bool> = (0..all.len())
@@ -946,8 +954,24 @@ impl Ctx<'_> {
             };
             cycle_start.push(first);
         }
+        // the latest its cycle may end: its last run's stop plus the run-on
+        let mut cycle_reach = vec![i64::MAX; all.len()];
+        for i in (0..all.len()).rev() {
+            cycle_reach[i] = match all[i].1 {
+                _ if joined[i] => cycle_reach[i + 1],
+                Some(stop) => stop + gap,
+                None => i64::MAX,
+            };
+        }
         let kept: Vec<usize> = (0..all.len())
-            .filter(|i| (from..to_now).contains(&cycle_start[*i]))
+            .filter(|i| {
+                let start = cycle_start[*i];
+                if overlapping {
+                    start < to_now && cycle_reach[*i] > from
+                } else {
+                    (from..to_now).contains(&start)
+                }
+            })
             .collect();
         let Some(first) = kept.first().map(|i| all[*i].0) else {
             return Ok(spans);
@@ -1059,7 +1083,7 @@ impl Ctx<'_> {
 
         let tier = self.tier(from, to);
         let len = TIERS[tier];
-        let runs = self.spans(from - LOOKBACK, to)?.runs;
+        let runs = self.spans(from - LOOKBACK, to, false)?.runs;
         let backup_heater: Vec<i64> = match self.series_id(BACKUP_HEATER.0, BACKUP_HEATER.1)? {
             Some(id) => self
                 .buckets(tier, id, from, to)?
@@ -1156,7 +1180,7 @@ impl Ctx<'_> {
 
     /// See [`History::cycles`]
     fn cycles(&self, from: i64, to: i64) -> rusqlite::Result<Vec<Cycle>> {
-        let spans = self.spans(from, to)?;
+        let spans = self.spans(from, to, true)?;
         let Some(first) = spans.runs.first().map(|r| r.start) else {
             return Ok(Vec::new());
         };
@@ -1265,6 +1289,11 @@ impl Ctx<'_> {
             }
             let (head, last) = (cycle[0], cycle[cycle.len() - 1]);
             let until = last.end.unwrap_or(self.now);
+            // ended before the window, run-on included
+            if until <= from {
+                cycle.clear();
+                continue;
+            }
             // the stops and starts between its runs
             let gaps: Vec<(i64, i64)> = cycle
                 .windows(2)
@@ -1548,7 +1577,7 @@ impl Ctx<'_> {
         if heat.is_empty() {
             return Ok(None);
         }
-        let runs = self.spans(from - LOOKBACK, to)?.runs;
+        let runs = self.spans(from - LOOKBACK, to, false)?.runs;
         let backup_heater: Vec<i64> = match self.series_id(BACKUP_HEATER.0, BACKUP_HEATER.1)? {
             Some(id) => self
                 .buckets(tier, id, from, to)?
@@ -1992,6 +2021,18 @@ mod tests {
         assert_eq!(
             (total.mode.as_deref(), total.defrosts),
             (Some("Heating"), 1)
+        );
+        // a window from within the first cycle: it is kept, the start before
+        let late = ctx.cycles(T0 + 1000, T0 + 3600).unwrap();
+        assert_eq!(
+            late.iter().map(|c| c.total.start - T0).collect::<Vec<_>>(),
+            [0, 2000]
+        );
+        // a window after the first cycle's end: not kept
+        let after = ctx.cycles(T0 + 1900, T0 + 3600).unwrap();
+        assert_eq!(
+            after.iter().map(|c| c.total.start - T0).collect::<Vec<_>>(),
+            [2000]
         );
         // the defrost's heat counts against the cycle
         let parts: f64 = runs.iter().map(|r| r.heat.unwrap()).sum();
