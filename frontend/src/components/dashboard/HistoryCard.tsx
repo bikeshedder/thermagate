@@ -34,7 +34,7 @@ export function HistoryCard(): JSX.Element {
   const raw = createMemo(async () => {
     const to = time();
     const from = to - SPAN[range()];
-    const [series, states] = await Promise.all([
+    const [series, states, compressor] = await Promise.all([
       fetchSeries(
         "hg1",
         LINES.map((l) => l.param),
@@ -42,11 +42,12 @@ export function HistoryCard(): JSX.Element {
         to,
       ),
       fetchStates("hg1", "mode", from, to),
-    ]).catch(() => [null, null] as const);
-    return { series, states, from, to };
+      fetchStates("outdoor", "status_compressor", from, to),
+    ]).catch(() => [null, null, null] as const);
+    return { series, states, compressor, from, to };
   });
   const data = createMemo((): Data | null => {
-    const { series, states, from, to } = raw();
+    const { series, states, compressor, from, to } = raw();
     if (!series?.length) return null;
     const ordered = LINES.map((l) => series.find((s) => s.param === l.param)).filter((s): s is Series => !!s?.points.length);
     if (!ordered.length) return null;
@@ -57,7 +58,7 @@ export function HistoryCard(): JSX.Element {
         const line = LINES.find((l) => l.param === s.param)!;
         return { label: t(line.label), values: values[i], tone: line.tone };
       }),
-      bands: modeBands(states, from, to, modeLabel),
+      bands: modeBands(states, compressor, from, to, modeLabel),
     };
   });
   const celsius = (v: number) => t("units.celsius", { value: locale.number(v, { maximumFractionDigits: 1 }) });

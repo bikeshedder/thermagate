@@ -2,7 +2,9 @@ import type { MeterSegment, TimeBand } from "@kiesel-ui/kiesel";
 import { localized, useCatalog, variantsOf } from "../../contexts/catalog";
 import { language, t } from "../../i18n";
 import { codeOf } from "./live";
+import { type Changes, modeSpans } from "./spans";
 import type { ByMode, States } from "./stats";
+import type { Value } from "../../schema";
 
 /** The parts of kWh by mode, for a bar: the ones there were, in a fixed order */
 export function modeSegments(byMode: ByMode): MeterSegment[] {
@@ -34,17 +36,27 @@ export function useModeLabel(): (code: string | undefined) => string {
   };
 }
 
-/** The mode's spans from..to (unix seconds), as bands in ms */
-export function modeBands(states: States | null, from: number, to: number, label: (code: string | undefined) => string): TimeBand[] {
+/** A state's changes from `from` on, `undefined` while unknown */
+function changesOf<T>(states: States | null, from: number, of: (v: NonNullable<Value>) => T | undefined): Changes<T> {
   if (!states) return [];
-  const changes: [number, string | undefined, boolean][] = [
-    [from, codeOf(states.initial ?? undefined), states.initial == null],
-    ...states.changes.map(([t, v]): [number, string | undefined, boolean] => [t, codeOf(v ?? undefined), v == null]),
-  ];
-  return changes.map(([start, code, unknown], i) => ({
-    from: start * 1000,
-    to: (changes[i + 1]?.[0] ?? to) * 1000,
-    label: unknown ? t("dashboard.history.unknown") : label(code),
-    tone: unknown ? "unknown" : (MODE_TONE[code ?? ""] ?? "neutral"),
+  const value = (v: Value | undefined) => (v == null ? undefined : of(v));
+  return [[from, value(states.initial)], ...states.changes.map(([t, v]): [number, T | undefined] => [t, value(v)])];
+}
+
+/**
+ * The mode's spans from..to (unix seconds), as bands in ms. A mode with a
+ * request (heating, hot water …) while the compressor is off is faint: the
+ * request is open, but the heat pump doesn't serve it
+ */
+export function modeBands(states: States | null, compressor: States | null, from: number, to: number, label: (code: string | undefined) => string): TimeBand[] {
+  if (!states) return [];
+  const modes = changesOf(states, from, (v) => codeOf(v) ?? "");
+  const running = changesOf(compressor, from, (v) => ("Bool" in v ? (v.Bool ?? undefined) : undefined));
+  return modeSpans(modes, running, to).map((s) => ({
+    from: s.from * 1000,
+    to: s.to * 1000,
+    label: s.code === undefined ? t("dashboard.history.unknown") : label(s.code),
+    tone: s.code === undefined ? "unknown" : (MODE_TONE[s.code] ?? "neutral"),
+    ...(s.off ? { faint: true, detail: t("dashboard.history.compressorOff") } : {}),
   }));
 }

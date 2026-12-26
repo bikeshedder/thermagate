@@ -88,10 +88,12 @@ function LiveCop(props: { kind: Kind }): JSX.Element {
     const to = time();
     const from = to - DAY;
     const params = ext() ? ["cop_ext", "cop_run_ext", "cop", "cop_run"] : ["cop", "cop_run"];
-    const [series, states] = await Promise.all([fetchSeries("derived", params, from, to), fetchStates("hg1", "mode", from, to)]).catch(
-      () => [null, null] as const,
-    );
-    return { from, to, series: series ?? [], bands: modeBands(states, from, to, modeLabel) };
+    const [series, states, compressor] = await Promise.all([
+      fetchSeries("derived", params, from, to),
+      fetchStates("hg1", "mode", from, to),
+      fetchStates("outdoor", "status_compressor", from, to),
+    ]).catch(() => [null, null, null] as const);
+    return { from, to, series: series ?? [], bands: modeBands(states, compressor, from, to, modeLabel) };
   });
   /** The kind's lines: the external pair's with the heat pump's beside it, or the heat pump's alone */
   const chart = createMemo(() => {

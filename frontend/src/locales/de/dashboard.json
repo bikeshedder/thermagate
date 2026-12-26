@@ -77,6 +77,7 @@
   "history.hotWater": "Warmwasser",
   "history.outside": "Außen",
   "history.unknown": "Nicht aufgezeichnet",
+  "history.compressorOff": "Verdichter aus",
   "history.empty": "Noch kein Verlauf aufgezeichnet.",
   "cop.title": "COP",
   "cop.range": "Zeitraum",

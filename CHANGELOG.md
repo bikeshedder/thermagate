@@ -84,6 +84,8 @@ history: see "Upgrading from thermagate 0.2" in the README.
   side. A COP card graphs either of the last 24 hours (Instant or
   Run), with the mode, and each day's COP (overall, heating, hot water) of
   the last 7; its axis ends at 8 at the latest, higher values are cut off.
+  In it and in the History, a mode with a request is faint while the
+  compressor is off.
 - External temperature sensors over MQTT (`[[sensor]]`): live under the
   device `sensor`, recorded, with an offset per sensor.
 - A heat meter from an external feed/return pair (`[[heat_meter]]`):
